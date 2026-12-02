@@ -1,4 +1,4 @@
-# 防御型 (selfplay-config-defense.txt)：850局
+# defensive type (selfplay-config-defense.txt)：850 games
 --random-moves-factor 0.18
 
 --komi-stddev 0.5
@@ -17,7 +17,7 @@
 --score-utility-factor 0.08
 --score-utility-div 1.0
 
-# 盤面比率：9路メイン(85%) ＋ 7・8路盤(15%)で Value(WDL) の基準を安定化
+# Board size distribution: 9x9 boards (85%) + 7x7/8x8 boards (15%) to stabilize the Value (WDL) metric.
 --selfplay-query bkp:9:7:0.75  --selfplay-query bhp:9:6:0.10
 --selfplay-query bkp:8:7:0.08
 --selfplay-query bkp:7:7:0.07
@@ -25,7 +25,7 @@
 --selfplay-query srs:area
 --selfplay-query srs:territory
 
-# 探索設定：256プレイアウトのうち約80%(200p)をPure Gumbelにし、残り56pをPUCTで仕上げる
+# Search configuration: Approximately 80% (200 playouts) of the 256 total playouts are allocated to Pure Gumbel, with the remaining 56 playouts handled by PUCT.
 --playouts 256
 --gumbel
 --gumbel-playouts-threshold 200
