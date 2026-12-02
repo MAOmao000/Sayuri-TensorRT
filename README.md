@@ -7,14 +7,17 @@
 # Chasing the Shadow of SAI: The Marriage of AlphaZero and the Muon Optimizer
 
 > **🚀 TL;DR — Can a tiny model beat a classic engine with modern RL tricks?**
-> * **Ultra-Compact Giant-Killing:** A lightweight 6-block Hybrid ResNet-Transformer (`b6xc128h32`) trained with **Head-Split Muon** and **Gumbel AlphaZero** defeats the larger `SAI b8c160` (`52.25%` win rate / `+16 Elo`) in 9x9 Go.
+> * **Ultra-Compact Giant-Killing:** A lightweight 6-block Hybrid ResNet-Transformer (`b6xc128h32`) trained with **Muon and Gumbel AlphaZero** defeats the larger `SAI b8c160` (`52.25%` win rate / `+16 Elo`) in 9x9 Go.
 > * **Single-GPU Velocity:** Reached target strength in just **310K steps (~400K self-play games)** in a single cycle without warm restarts, avoiding RL mode collapse via a 3-personality MCTS mixture.
 > * **Reproducible Blueprint:** Includes full training configs, loss curves, and battle-tested hyperparameters for stabilizing fast orthogonalized optimizers (Muon) in non-stationary AlphaZero self-play.
 
-This repository contains experimental results, training configurations, and logs aimed at reaching the playing strength of **SAI** (*Sensible Artificial Intelligence*) using a compact **Hybrid ResNet-Transformer** trained with **Head-Split Muon** and **Gumbel AlphaZero** on top of the open-source Sayuri engine.
+This repository contains experimental results, training configurations, and logs aimed at reaching the playing strength of **SAI** (*Sensible Artificial Intelligence*) using a compact **Hybrid ResNet-Transformer** trained with **Muon** and **Gumbel AlphaZero** on top of the open-source Sayuri engine.
 
 > **⚠ Note on Releases & Precompiled Binaries:**  
-> This is an active research fork of [Sayuri](https://github.com/CGLemon/Sayuri). **No precompiled binaries or GitHub Releases are published here**—please build from source using the [Build instructions](#requirements--build) below or explore the training logs and benchmark results directly.
+> This is an active research fork of [Sayuri](https://github.com/CGLemon/Sayuri.git). **No precompiled binaries or GitHub Releases are published here**—please build from source using the [Build instructions](#requirements--build) below or explore the training logs and benchmark results directly.
+
+> **📝 Revision Note:**  
+> While all experiments in this repository were conducted with head-split orthogonalization enabled in the Muon optimizer, subsequent reports indicate that head-splitting does not yield clear improvements in KataGo. Because our ablation studies did not isolate this variable, we have revised this report to avoid attributing performance gains specifically to head-splitting. Its isolated effect in compact architectures remains an open question for future work.
 
 ---
 
@@ -27,6 +30,7 @@ This repository contains experimental results, training configurations, and logs
 * 🛠 **[Build & Inference Guide](#requirements--build)** — C++ ONNX Runtime / TensorRT compilation steps
 * 🌐 **[Broader Implications for Big Data](#6-broader-implications-lessons-from-rl-for-big-data--diversity-preservation)** — Lessons on diversity preservation and echo chambers from RL
 * 🧪 **[Postscript: Unplanned Bonus Run (`Exp 8`)](#postscript-unplanned-bonus-run-exp-8--symmetry-fix--single-stage-stress-test)** — Symmetry bugfix & accidental single-stage run
+* 🔬 **[Postscript II: Exp 8 Verification Run & Reproducibility](#postscript-ii-exp-8-verification-run--reproducibility-diversity-maximized-generalist)** — Diversity-maximized single-stage validation (`300K SWA`), SGF opening analysis, and RTX 5060 reproduction steps
 * 🔭 **[Future Work & Open TODOs](#47-future-work--open-todos)** — NorMuon, Aurora, late-stage `ns_steps` decay, ablations & auto-curriculum
 
 ---
@@ -65,7 +69,7 @@ The main issues can be summarized into four points:
 * Runaway feedback loop with MCTS: The output of the network (prior probabilities and state values) is immediately fed back to the next MCTS search tree. When the rate of optimization exceeds the generation of self-play data, the network repeatedly performs large-scale updates to old replay buffer data, creating a vicious cycle in which suboptimal moves and overestimated values are reinforced through MCTS.
 * Over-orthogonalization prevents late-stage convergence: Muon's Newton-Schulz orthogonalization prevents representation collapse and speeds up early exploration (“exploration”), but tends to keep the entropy of the policy too high in the final convergence phase (“parking”), making it difficult to harden the policy for accurate endgame computation.
 
-This is an experiment in the dark to find out how to avoid overfitting while balancing the diversity of data provided.
+This study investigates how to mitigate overfitting and maintain training stability by balancing self-play data diversity against rapid parameter updates.
 
 For this experiment, we used "Sayuri" (https://github.com/CGLemon/Sayuri.git)—a compact Go bot that already provides a solid foundation—after extending it with the features required for our experiments. The primary additions are listed below; most of these were ported from features introduced in KataGo v1.18.
 
@@ -79,7 +83,7 @@ For this experiment, we used "Sayuri" (https://github.com/CGLemon/Sayuri.git)—
 * Support for bfloat16 in AMP (PyTorch Automatic Mixed Precision)
 * Support for Muon Split (Referred to lc0)
 
-Using **9x9 Go (Chinese rules, Komi 7.0)** as a testbed, we combined a **Hybrid ResNet-Transformer architecture** with modern optimization techniques (**Head-Split Muon**, **$\mu$P width scaling**, and **Gumbel AlphaZero**). Our experiments demonstrate that a compact **`b6xc128h32` (`RRTRRT`, 6-block, 128-channel)** network trained in a **single 310K-step cycle (~400K self-play games) without warm restarts** **outperforms the larger `SAI b8c160` (8-block, 160-channel ResNet) baseline (`52.25%` Point Win Rate / `+16 Elo`)**—winning across both Black and White colors.
+Using **9x9 Go (Chinese rules, Komi 7.0)** as a testbed, we combined a **Hybrid ResNet-Transformer architecture** with modern optimization techniques (**Muon**, **$\mu$P width scaling**, and **Gumbel AlphaZero**). Our experiments demonstrate that a compact **`b6xc128h32` (`RRTRRT`, 6-block, 128-channel)** network trained in a **single 310K-step cycle (~400K self-play games) without warm restarts** **outperforms the larger `SAI b8c160` (8-block, 160-channel ResNet) baseline (`52.25%` Point Win Rate / `+16 Elo`)**—winning across both Black and White colors.
 > **📌 Scope & Architectural Caveats (Important Notes on Generalizability):**
 > * **Zero-Scratch 9x9 Self-Play Scope:** The findings, hyperparameters, and training recipes presented in this repository are specifically derived from **training AlphaZero-style 9x9 Go agents from scratch via pure self-play**. They do not necessarily transfer directly to supervised pre-training on large human datasets, full-sized 19x19 Go, or other board games such as Chess and Shogi.
 > * **Trunk Topology (`RRTRRT`):** The 6-block hybrid trunk (`Res-Res-Trans-Res-Res-Trans`) was selected as the **lightweight, high-throughput baseline** that satisfied our single-GPU experimental constraints—it is not guaranteed to be the strength-optimal block permutation. If peak playing strength is the sole objective, alternative block interleavings and depths should be systematically evaluated at each parameter scale.
@@ -94,8 +98,8 @@ All evaluation matches consist of **200 games** (~100 as Black, ~100 as White) o
 | Experiment | Model Topology | Training & Key Innovations | Black (`W/D/L`) | White (`W/D/L`) | Total (`W/D/L`) | **Point Win Rate** | **Est. Elo Diff** | Non-Loss (`W+D`) |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Exp 1 (Baseline)** | `b6xc96h32` (`96ch`) | Initial Muon + Gumbel AZ (`512K`) | 17 / 20 / 63 | 14 / 17 / 69 | 31 / 37 / 132 | `24.75%` | `-193 Elo` | `34.0%` |
-| **Exp 2 (Naive Scale)** | `b6xc192h64` (`192ch`) | Un-split Muon + Restart (`392K`) | 23 / 22 / 58 | 25 / 18 / 54 | 48 / 40 / 112 | `34.00%` | `-115 Elo` | `44.0%` |
-| **Exp 3 (Giant Killing)** | `b6xc96h32` (`96ch`) | **Head-Split Muon** + RMSNormMask (`312K`) | 31 / 26 / 39 | 21 / 13 / 70 | 52 / 39 / 109 | `35.75%` | `-102 Elo` | `45.5%` |
+| **Exp 2 (Naive Scale)** | `b6xc192h64` (`192ch`) | Muon + Restart (`392K`) | 23 / 22 / 58 | 25 / 18 / 54 | 48 / 40 / 112 | `34.00%` | `-115 Elo` | `44.0%` |
+| **Exp 3 (Giant Killing)** | `b6xc96h32` (`96ch`) | Muon + RMSNormMask (`312K`) | 31 / 26 / 39 | 21 / 13 / 70 | 52 / 39 / 109 | `35.75%` | `-102 Elo` | `45.5%` |
 | **Exp 3.5 (Restart)** | `b6xc96h32` (`96ch`) | Damped Warm Restart (`312K -> 508K` trough) | 30 / 18 / 52 | 27 / 30 / 43 | 57 / 48 / 95 | `40.50%` | `-67 Elo` | `52.5%` |
 | **Exp 4 (Single-Cycle)** | `b6xc128h32` (`128ch`) | Single-Cycle + `muP` Scaling (`312K`) | 40 / 19 / 40 | 26 / 29 / 46 | 66 / 48 / 86 | `45.00%` | `-35 Elo` | `57.0%` |
 | **Exp 5 (Multi-Config)** | `b6xc96h32` (`96ch`) | 3-Config Mixture + 600-Playout Restart (`492K` SWA) | 11 / 26 / 52 | 22 / 21 / 68 | 33 / 47 / 120 | `28.25%` | `-162 Elo` | `40.0%` |
@@ -119,14 +123,13 @@ To measure the ceiling of our compact architecture against a heavily scaled refe
 
 ### Phase 1: Limitations of Naive Scaling (`Exp 1 -> Exp 2`)
 * **Problem:** Our initial `96ch` baseline (`Exp 1`) scored `-193 Elo`. Simply doubling the width to `192ch` (~4x parameters) in `Exp 2` improved performance to `-115 Elo` (`34.00%` Point Win Rate) after `392K` steps, but remained well behind `SAI b8c160`.
-* **Root Cause:** Applying standard Muon orthogonalization across concatenated Q/K/V/Out projection matrices caused cross-head gradient interference, and learning rates were not scaled to match the wider hidden layers.
+* **Root Cause:** Learning rates were not scaled down to match the wider hidden layers (192ch), and unnormalized residual activations caused gradient instability during rapid Muon updates.
 
 ### Phase 2: Algorithmic "Giant Killing" (`Exp 3`)
-Reverting back to the compact **`b6xc96h32` (`96ch`)** model and introducing four targeted improvements allowed it to **surpass the 4x larger `Exp 2` model in just `312K` steps** (`-102 Elo` / `35.75%` Point Win Rate):
-1. **Head-Split Muon:** Splitting attention projection matrices along `head_dim = 32` prior to Newton-Schulz orthogonalization prevented cross-head interference, allowing each attention head to specialize independently in liberties, connectivity, and global shape.
-2. **Group-Spatial RMSNormMask:** Dividing channels into 4 groups (`24ch x 4`) with board-masked RMSNorm stabilized gradient flow at high learning rates.
-3. **Full 43-Channel Tactical Inputs:** Retaining precomputed tactical features (liberties, ladders) prevented the compact network from wasting capacity recomputing basic local tactics.
-4. **3-Stage Self-Play Curriculum:** Gradually ramping search depth (`150 -> 350 -> 500 playouts`) while tapering opening randomness (`0.65 -> 0.45 -> 0.30`).
+Reverting back to the compact **`b6xc96h32` (`96ch`)** model and introducing three targeted improvements allowed it to **surpass the 4x larger `Exp 2` model in just `312K` steps** (`-102 Elo` / `35.75%` Point Win Rate):
+1. **Group-Spatial RMSNormMask:** Dividing channels into 4 groups (`24ch x 4`) with board-masked RMSNorm stabilized gradient flow at high learning rates.
+2. **Full 43-Channel Tactical Inputs:** Retaining precomputed tactical features (liberties, ladders) prevented the compact network from wasting capacity recomputing basic local tactics.
+3. **3-Stage Self-Play Curriculum:** Gradually ramping search depth (`150 -> 350 -> 500 playouts`) while tapering opening randomness (`0.65 -> 0.45 -> 0.30`).
 
 ### Phase 3: Two Critical Traps Discovered via Warm Restart (`Exp 3.5`)
 To push `b6xc96h32` further, we ran a Damped Warm Restart (`312K -> 512K` steps). At the `508K` annealing trough, Point Win Rate climbed to **`40.50%` (`-67 Elo`)**, revealing two crucial training dynamics:
@@ -157,7 +160,7 @@ To isolate the dynamics of **100% Pure Gumbel AlphaZero** (setting `--gumbel-pla
 3. **Color-Symmetric Inference via Zero-LCB Search:** Disabling conservative LCB penalties (`--lcb-reduction 0.0`, `--score-utility-factor 0.15`) at evaluation time eliminated color bias (`13W/8D/76L` as Black vs. `16W/12D/75L` as White), proving that pure Gumbel + multi-style self-play produces a balanced, non-collapsing policy even at low playout budgets (`<= 96` playouts).
 
 ### Phase 7: Full Synthesis & Surpassing `SAI b8c160` (`Exp 7`)
-To validate the combined efficacy of every breakthrough discovered across `Exp 1 – Exp 6`, we trained **`b6xc128h32` (`RRTRRT`, `128ch`, 4 heads, `PolicyHead: 48ch`, `ValueHead: 96ch`)** in a single `310K`-step cycle (~400K self-play games) integrating Head-Split Muon (`Peak LR: 3.46e-3`), Fixup normalization, a 3-personality self-play mixture (`Balance` / `Offense` / `Defense`), a 2-stage Gumbel curriculum (`128 -> 256 playouts` at `100K` steps, retaining `5%` `7x7`/`8x8` boards), and neutral inference settings (`--lcb-reduction 0.0`, `--score-utility-factor 0.15`, `--use-optimistic-policy`):
+To validate the combined efficacy of every breakthrough discovered across `Exp 1 – Exp 6`, we trained **`b6xc128h32` (`RRTRRT`, `128ch`, 4 heads, `PolicyHead: 48ch`, `ValueHead: 96ch`)** in a single `310K`-step cycle (~400K self-play games) integrating Muon (`Peak LR: 3.46e-3`), Fixup normalization, a 3-personality self-play mixture (`Balance` / `Offense` / `Defense`), a 2-stage Gumbel curriculum (`128 -> 256 playouts` at `100K` steps, retaining `5%` `7x7`/`8x8` boards), and neutral inference settings (`--lcb-reduction 0.0`, `--score-utility-factor 0.15`, `--use-optimistic-policy`):
 1. **Textbook Loss Convergence & `SAI` Parity/Outperformance:** Every training metric followed an ideal monotonic trajectory—breaking `0.06` on endgame score error (`scores loss: 0.0540`) and driving `wdl loss` down to `0.4776`—translating directly into a **`76W / 57D / 67L` (`52.25%` Point Win Rate / `+16 Elo`)** victory over `SAI b8c160`.
 2. **Validating Compact Quality vs. Scaling Boundaries:** While `b6xc128h32` (`RRTRRT`) proved capable of near-optimal learning quality within 9x9 Go's scaling constraints, its `30W / 42D / 128L` (`-186 Elo`) match against the massive upstream `Sayuri b12xc384nbt` (`3,592K` steps, SGD) confirmed that even sample-efficient Gumbel AlphaZero cannot fully overcome an order-of-magnitude gap in network capacity and training playout depth.
 
@@ -165,11 +168,10 @@ To validate the combined efficacy of every breakthrough discovered across `Exp 1
 
 ## 4. Practical Takeaways for Bot Developers & RL Researchers
 
-1. **Always Split Attention Heads for Muon:** Never orthogonalize concatenated Q/K/V/Out matrices as a single block; splitting by `head_dim` (`32`) is essential for parameter efficiency in Transformer-based game engines.
-2. **Use `muP` Width Scaling (`sqrt(d_old / d_new)`) to Save Compute:** Tune learning rates on a fast, small proxy network (`96ch`), then scale directly to wider models (`128ch+`) via `LR_new = LR_old * sqrt(d_old / d_new)`.
-3. **Terminate SWA Strictly Before the Cosine Cycle Resets:** Ensure `WarmUpSteps + LearningRateAnnealingCycle > TargetStopSteps` so post-cycle LR spikes never enter the trailing SWA averaging window.
-4. **Preserve Exploration Diversity in Late Self-Play:** In games with high draw rates (9x9 Go, Chess), overly greedy late-stage self-play triggers mode collapse toward passive draws. Keeping moderate opening randomness (`~0.25`) and score utility (`~0.28`) balances offensive initiative with defensive resilience.
-5. **Beware the Training Loss vs. Elo Paradox:** A sharp drop in self-play training loss (especially when comparing checkpoints trained on different data distributions or model capacities) after narrowing rules or komi can reflect *policy distribution contraction* (echo-chamber imitation) rather than true playing strength. Always validate checkpoints via cross-engine benchmarks, and rely on sufficient channel width (`>= 128ch`) for out-of-distribution robustness.
+1. **Use `muP` Width Scaling (`sqrt(d_old / d_new)`) to Save Compute:** Tune learning rates on a fast, small proxy network (`96ch`), then scale directly to wider models (`128ch+`) via `LR_new = LR_old * sqrt(d_old / d_new)`.
+2. **Terminate SWA Strictly Before the Cosine Cycle Resets:** Ensure `WarmUpSteps + LearningRateAnnealingCycle > TargetStopSteps` so post-cycle LR spikes never enter the trailing SWA averaging window.
+3. **Preserve Exploration Diversity in Late Self-Play:** In games with high draw rates (9x9 Go, Chess), overly greedy late-stage self-play triggers mode collapse toward passive draws. Keeping moderate opening randomness (`~0.25`) and score utility (`~0.28`) balances offensive initiative with defensive resilience.
+4. **Beware the Training Loss vs. Elo Paradox:** A sharp drop in self-play training loss (especially when comparing checkpoints trained on different data distributions or model capacities) after narrowing rules or komi can reflect *policy distribution contraction* (echo-chamber imitation) rather than true playing strength. Always validate checkpoints via cross-engine benchmarks, and rely on sufficient channel width (`>= 128ch`) for out-of-distribution robustness.
 
 ## 4.5 The "AlphaZero × Muon + Transformer" Success Recipe
 
@@ -178,7 +180,7 @@ Successfully marrying fast orthogonalized optimizers (**Muon**) and **Transforme
 | Failure Mode in RL | Architectural / Algorithmic Countermeasure | Recommended Recipe Setting |
 | :--- | :--- | :--- |
 | **1. Train / Inference Mismatch** | Eliminate running-stat drift between PyTorch training and ONNX/TensorRT self-play. | Use **`BatchNormMode: fixup`** (zero batch statistics) + **`SWA`** (`SwaSteps: 500`, `SwaMaxCount: 16`) to filter step-wise weight jitter. |
-| **2. Attention & Logit Explosion** | Prevent Muon's large spectral updates from collapsing attention heads or exploding policy logits on sparse Gumbel targets. | **Split attention heads** (`head_dim: 32`), cap attention logits (**`AttnLogitPenaltyCap: 30.0`**), separate AdamW groups (**`MuonAdamLrFactor: 0.25`**), and scale Peak LR conservatively (`4.0e-3` for Pure Gumbel; `1.73e-2` with `muP` for PUCT-mixed). |
+| **2. Attention & Logit Explosion** | Prevent Muon's large spectral updates from collapsing attention heads or exploding policy logits on sparse Gumbel targets. | Cap attention logits (**`AttnLogitPenaltyCap: 30.0`**), separate AdamW groups (**`MuonAdamLrFactor: 0.25`**), and scale Peak LR conservatively (`4.0e-3` for Pure Gumbel; `1.73e-2` with `muP` for PUCT-mixed). |
 | **3. Non-Stationary Overfitting** | Match optimization steps per cycle to replay buffer throughput so the network never memorizes immature early chunks. | Keep **`MaxStepsPerRunning` modest (`1,500` early $\rightarrow$ `2,500` mid/late)**, use **`PolicySurpriseFactor: 0.5`** to prioritize high-KL positions, and **terminate SWA strictly before the cosine cycle resets** (`WarmUpSteps + AnnealingCycle > StopSteps`). |
 | **4. Mode Collapse (Draw / Single-Line)** | Maintain irreducible strategic entropy so the compact network learns general Go principles rather than narrow lines. | Split self-play workers into **3 search personalities** (`Balance` / `Offense` / `Defense` varying `cpuct`, `fpu`, and `score-utility`), keep moderate opening randomness (`~0.25`), and disable LCB (`--lcb-reduction 0.0`) at evaluation. |
 | **5. Cold-Start Instability (Zero-Scratch RL)** | Stabilize early gradient updates when training from random initialization before self-play targets form coherent patterns. | Always apply a **linear learning rate warmup** (`WarmUpSteps: 12,000`) followed by a **smooth cosine annealing decay** (`3.46e-3 -> 2.50e-4`)—never start zero-scratch self-play at full peak LR. |
@@ -188,16 +190,16 @@ Successfully marrying fast orthogonalized optimizers (**Muon**) and **Transforme
 Across eight experimental stages (Exp 1 – Exp 7, including Exp 3.5), we conclude the project with three foundational takeaways:
 1. **Data Diversity is Mandatory for Stable Fast-Optimizer RL:** Mixing distinct MCTS search personalities (`Balance`, `Offense`, `Defense`), retaining multi-rule and multi-board-size queries (`5%` `7x7`/`8x8` in late stages), and preserving opening randomness are essential to prevent Muon's aggressive spectral updates from collapsing into narrow local optima.
 2. **Peak Playing Strength Requires Proportional Model Scale & Search Depth:** While algorithmic innovation enables a compact `b6xc128h32` model to defeat `SAI b8c160` (`+16 Elo`), breaking into the tier of heavily scaled architectures (`b12xc384nbt`) fundamentally requires scaling network width/depth and deep self-play search budgets.
-3. **Practical Single-GPU Research Velocity is Viable:** By combining **Head-Split Muon**, **Hybrid ResNet-Transformer blocks**, and **Gumbel AlphaZero**, meaningful, reproducible reinforcement learning research in 9x9 Go can be completed on a single GPU in just **~400,000 self-play games and 310,000 training steps**.
+3. **Practical Single-GPU Research Velocity is Viable:** By combining **Muon**, **Hybrid ResNet-Transformer blocks**, and **Gumbel AlphaZero**, meaningful, reproducible reinforcement learning research in 9x9 Go can be completed on a single GPU in just **~400,000 self-play games and 310,000 training steps**.
 
 ## 4.7 Future Work & Open TODOs
 
 To further push sample efficiency, convergence stability, and reproducibility in future iterations, the following directions remain open for investigation:
 
-1. **Variance-Normalized Muon (`NorMuon`):** Evaluate `use_normuon=True` (disabled by default in `Exp 1–8`), which applies neuron-wise second-moment normalization analogous to the variance-braking mechanism highlighted in Hugging Face's RL field notes—testing both un-split attention projections and Head-Split Muon with `normuon_eps=1e-6`.
+1. **Variance-Normalized Muon (`NorMuon`):** Evaluate `use_normuon=True` (disabled by default in `Exp 1–8`), which applies neuron-wise second-moment normalization analogous to the variance-braking mechanism highlighted in Hugging Face's RL field notes—testing both un-split attention projections and Muon with `normuon_eps=1e-6`.
 2. **Neuron-Death Prevention via `Aurora`:** Benchmark the `Aurora+AdamW` optimizer (`"Optimizer": "Aurora"`, whereas all experimental runs (Exp 1–8) here used `"Muon"`) to assess whether adaptive neuron-death mitigation improves late-stage representational capacity.
 3. **Late-Stage Orthogonalization Relaxation (`ns_steps` Decay):** In all experiments here, Newton-Schulz iterations were fixed at `ns_steps = 5`. Reducing `ns_steps` to `2` or `1` exclusively during the final annealing phase may alleviate over-orthogonalization ("parking") and sharpen endgame policy convergence.
-4. **Strict Component-Wise Ablation Studies:** Isolate the individual Elo contributions of Head-Split Muon, `Fixup` normalization, `RepLK` policy heads, and the 3-personality self-play mixture through controlled single-variable ablations.
+4. **Strict Component-Wise Ablation Studies:** Isolate the individual Elo contributions of Muon's head-splitting option (comparing split vs. un-split projections), Fixup normalization, RepLK policy heads, and the 3-personality self-play mixture through controlled single-variable ablations.
 5. **Automated Curriculum Switching:** Replace manual step-based stage transitions (`Stage 1 -> Stage 2`) with an automated scheduler that monitors `prob loss` convergence and `wdl loss` rebound saturation in `training.log` to trigger phase transitions hands-free.
 
 ---
@@ -205,14 +207,14 @@ To further push sample efficiency, convergence stability, and reproducibility in
 ## 5. Final Reference Configuration (`Exp 7: b6xc128h32`)
 
 * **Architecture:** 6-block Hybrid (`Res-Res-Trans-Res-Res-Trans`), `ResidualChannels: 128`, `TransformerHeads: 4` (`head_dim: 32`), `TransformerFFNChannels: 512`, `PolicyHeadChannels: 48`, `ValueHeadChannels: 96`, `FinalBlockCgroupSize: 32` (`4 x 32ch` spatial RMSNormMask), `BatchNormMode: fixup`, `Activation: silu`, `PolicyHeadType: RepLK`, `AttnLogitPenaltyCap: 30.0`
-* **Optimizer & Schedule:** `Head-Split Muon` (`Peak LR: 3.46e-3, cosine decay target: 2.50e-4`, `WarmUpSteps: 12,000`, `LearningRateAnnealingCycle: 300,010` $\rightarrow$ stopped cleanly at `310,000` steps prior to cycle reset) + auxiliary AdamW (`MuonAdamLrFactor: 0.25`), `SwaSteps: 500`, `SwaMaxCount: 16`
+* **Optimizer & Schedule:** `Muon` (with head-split enabled in implementation; `Peak LR: 3.46e-3, cosine decay target: 2.50e-4`, `WarmUpSteps: 12,000`, `LearningRateAnnealingCycle: 300,010` $\rightarrow$ stopped cleanly at `310,000` steps prior to cycle reset) + auxiliary AdamW (`MuonAdamLrFactor: 0.25`), `SwaSteps: 500`, `SwaMaxCount: 16`
 * **2-Stage Gumbel Curriculum & 3-Personality Self-Play (`310K` steps / ~400K games total):**
   * **Stage 1 (`0 – 100K`)**: `128 playouts` (`100% Pure Gumbel`), `80%` 9x9 + `20%` 7x7/8x8 boards
   * **Stage 2 (`100K – 310K`)**: `256 playouts` (`Gumbel + PUCT` hybrid), `95%` 9x9 + `5%` 7x7/8x8 boards
   * **3-Personality Worker Mixture (all stages)**: `Balance` (~47%), `Defense` (~26.5%, `cpuct-init: 0.30`, `lcb-reduction: 0.5`, `score-utility-factor: 0.08`), and `Offense` (~26.5%, `cpuct-init: 0.85`, `score-utility: 0.85`, `komi-stddev: 3.5`)
 * **Recommended Evaluation Inference Flags:** `--lcb-reduction 0.0 --score-utility-factor 0.15 --cpuct-init 0.70 --use-optimistic-policy --reuse-tree`
 
-> **The details of each experiment are provided, see **[Experiment-by-Experiment Technical Breakdown](./docs/exp_report.md).**
+> **For details on each experiment, see the [Experiment-by-Experiment Technical Breakdown](./docs/exp_report.md).**
 
 ---
 
@@ -222,19 +224,67 @@ To further push sample efficiency, convergence stability, and reproducibility in
 
 <div align="center">
   <img src="./experimental_results/exp8/policy_wdl_overlay.png" alt="Exp 8 vs Exp 7 Policy and WDL Loss Overlay" width="800"/>
+  <img src="./experimental_results/exp8V/policy_wdl_overlay.png" alt="Exp 8 Verification vs Exp 7 Policy and WDL Loss Overlay" width="800"/>
   <p><i>Figure: Policy (<code>prob</code>) and WDL loss trajectories comparing single-stage <code>Exp 8</code> (solid lines, symmetry-fixed) against 2-stage <code>Exp 7</code> (dashed lines).</i></p>
 </div>
 
 * **Training Dynamics & Loss Convergence (`310K` Steps):**
-  * **Early Surge & Mid-Game Inflation (`0K -> 90K`):** Restoring clean 8x dihedral symmetry accelerated initial convergence (`10K–40K`), but skipping Stage 1's `7x7/8x8` curriculum caused `wdl loss` to climb to `0.5425` (`~90K`) and plateau around `0.522` (`120K–180K`) due to high-entropy *Jigo*/*half-point* self-play trajectories.
+* **Early Surge & Mid-Game Inflation (`0K -> 90K`):** Restoring clean 8x dihedral symmetry accelerated initial convergence (`10K–40K`), but skipping Stage 1's `7x7/8x8` curriculum caused `wdl loss` to climb to `0.5425` (`~90K`) and plateau around `0.522` (`120K–180K`) due to high-entropy *Jigo*/*half-point* self-play trajectories.
   * **Late-Stage V-Shaped Recovery (`180K -> 310K`):** As cosine LR decayed below `1.5e-3`, `wdl loss` broke through its plateau—reaching a minimum of **`0.4736`** at `282.5K` (surpassing `Exp 7`'s `0.4776` baseline) and finishing at `310K` with `all: 3.8544`, `prob: 1.5273`, `ownership: 0.6711`, `wdl: 0.4929`, and `scores: 0.0623`.
 * **200-Game Benchmark Results (`1,200` Playouts/Move, SWA Weights):**
   * **vs. `SAI b8c160` (Under Neutral Inference: `cpuct: 0.65, lcb: 0.0, score: 0.15`):** `74W / 55D / 71L` (`46/24/38` Black, `28/31/33` White) $\rightarrow$ **`50.75%` Point Win Rate (`+5.2 Elo`, `64.5%` Non-Loss)**.
   * **vs. `SAI b8c160` (Under Tuned Inference: `cpuct: 0.58, lcb: 0.20, score: 0.06`):** **`83W / 41D / 76L`** (`42/21/40` Black, `41/20/36` White) $\rightarrow$ **`51.50%` Point Win Rate (`+10.4 Elo`, `62.0%` Non-Loss)**, achieving winning records across both colors.
   * **vs. Upstream `Sayuri b12xc384nbt` (Tuned Inference):** `19W / 41D / 140L` (`8/20/64` Black, `11/21/76` White) $\rightarrow$ **`19.75%` Point Win Rate (`-243 Elo`, `30.0%` Non-Loss)**.
-* **Practical Takeaway:** Clean 8x symmetry augmentation + Head-Split Muon + 3-personality self-play is resilient enough to beat `SAI b8c160` (`+10.4 Elo`) even in a single-stage run, and tuning inference search (`cpuct: 0.58, lcb: 0.20, score: 0.06`) eliminates color bias. However, `Exp 7`'s 2-stage curriculum (`+16 Elo` vs. `SAI`, `-186 Elo` vs. `Sayuri b12xc384nbt`) still retains a clear `+6 to +11 Elo` edge by establishing a stronger foundational value baseline before concentrating on 9x9 `256`-playout play.
+* **Practical Takeaway:** Clean 8x symmetry augmentation + Muon + 3-personality self-play is resilient enough to beat `SAI b8c160` (`+10.4 Elo`) even in a single-stage run, and tuning inference search (`cpuct: 0.58, lcb: 0.20, score: 0.06`) eliminates color bias. However, `Exp 7`'s 2-stage curriculum (`+16 Elo` vs. `SAI`, `-186 Elo` vs. `Sayuri b12xc384nbt`) still retains a clear `+6 to +11 Elo` edge by establishing a stronger foundational value baseline before concentrating on 9x9 `256`-playout play.
 
 *(Full numerical breakdowns and logs are documented in [`./docs/exp_report.md`](./docs/exp_report.md).)*
+
+---
+
+## Postscript II: Exp 8 Verification Run & Reproducibility (Diversity-Maximized Generalist)
+
+An Exp 8 verification run was conducted over ~30 hours on an RTX 5060 to reach 300K steps, evaluating training dynamics, data diversity, self-play SGF analysis, SWA weight contamination near cosine annealing cycles, and benchmark results against SAI and upstream Sayuri engines. Complete setup configurations, build instructions, and execution commands can be found in the repository.
+
+### Training Setup & Benchmark Highlights (~30 Hours on Single RTX 5060)
+
+* **Training Overview:** Single RTX 5060 completed 300K steps in ~30 hours using self-play curriculum learning and custom architectural settings.
+* **Final Losses (300K):** `all: 3.8736`, `prob: 1.5106`, `wdl: 0.4959`, `ownership: 0.6856`, `scores: 0.0628`, `errors: 0.0099`.
+
+### Three Key Findings
+
+* **Loss–Strength Paradox:** Higher training loss at 300K improved generalist play by using a higher Pure Gumbel ratio and mixed training configurations to surpass specialized models.
+* **Self-Play SGF Analysis (3,200 Games) & 3-Personality Workers:** Self-play analysis revealed specialized behaviors among Defense, Offense, and Balance workers, preventing mode collapse and maintaining balanced game lengths and draw rates.
+* **SWA Contamination Boundary (300K vs. 310K SWA):** The 300K SWA model outperformed the 310K version in match testing, as training beyond 305K introduced stagnant weights that reduced endgame sharpness.
+
+### 200-Game Benchmark Results (`300K SWA`, 1,200 Playouts/Move)
+| Opponent (200 Games @ 1,200 playouts) | Black (W/D/L) | White (W/D/L) | Total (W/D/L) | Point Win Rate | Est. Elo Diff | Non-Loss (W+D) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| vs. SAI b8c160 (Pre-tuned: suf 0.08, fpu 0.25) | 34 / 20 / 40 | 30 / 26 / 50 | 64 / 46 / 90 | 43.50% | -45 Elo | 55.0% |
+| vs. SAI b8c160 (Tuned: suf 0.02, fpu 0.20) | 42 / 25 / 32 | 35 / 24 / 42 | 77 / 49 / 74 | 50.75% | +5.2 Elo | 63.0% |
+| vs. Upstream Sayuri b12xc384nbt (Tuned) | 11 / 26 / 67 | 7 / 20 / 69 | 18 / 46 / 136 | 20.50% | -236 Elo | 32.0% |
+
+### Reproducibility: Environment & Build Steps
+* **Tested Environment:**
+OS: Ubuntu 24.04.5 LTS
+GPU: NVIDIA GeForce RTX 5060 (Driver Version: 595.99.02)
+CUDA: Major 13 (12), Minor 2 (8)
+TensorRT: 10.13.2
+```bash
+cd Sayuri-TensorRT/
+cp -r bash selfplay-course
+cd selfplay-course
+bash simple-Multi-Config.sh
+touch kill.txt
+```
+
+
+#### Tuned Inference / Benchmark Command (`300K SWA`, 1,200 Playouts, Chinese Rules)
+```bash
+./sayuri -t 10 -b 5 \
+  -w ./Sayuri-b6xc128h32-exp11/weights/sayuri-b6xc128-s300000-c384000-w71515-swa.onnx \
+  --use-optimistic-policy --scoring-rule area -p 1200 --reuse-tree \
+  --cpuct-init 1.1 --lcb-reduction 0.30 --score-utility-factor 0.02 --fpu-reduction 0.2
+```
 
 ---
 

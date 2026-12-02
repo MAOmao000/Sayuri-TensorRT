@@ -1,0 +1,43 @@
+# 攻撃型 (selfplay-config-offense.txt)：850局
+--random-moves-factor 0.18
+
+--komi-stddev 3.5
+--komi-big-stddev-prob 0.10
+--komi-big-stddev 10.0
+--handicap-fair-komi-prob 0.5
+
+--cpuct-init 0.85
+--cpuct-base 19652
+--cpuct-base-factor 1
+
+--fpu-reduction 0.10
+--root-fpu-reduction 0.10
+
+--lcb-reduction 0.0
+--score-utility-factor 0.85
+--score-utility-div 1.0
+
+# 盤面比率：9路メイン(85%) ＋ 7・8路盤(15%)で Value(WDL) の基準を安定化
+--selfplay-query bkp:9:7:0.75  --selfplay-query bhp:9:6:0.10
+--selfplay-query bkp:8:7:0.08
+--selfplay-query bkp:7:7:0.07
+
+--selfplay-query srs:area
+--selfplay-query srs:territory
+
+# 探索設定：256プレイアウトのうち約80%(200p)をPure Gumbelにし、残り56pをPUCTで仕上げる
+--playouts 256
+--gumbel
+--gumbel-playouts-threshold 200
+--gumbel-prom-visits 2
+--always-completed-q-policy
+
+--resign-playouts 100
+--resign-threshold 0.03
+--resign-discard-prob 0.9
+
+--parallel-games 192
+--cache-memory-mib 1024
+--early-symm-cache
+
+--num-games 850

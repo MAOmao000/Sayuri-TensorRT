@@ -1,6 +1,6 @@
-# Experiment-by-Experiment Technical Breakdown (Exp 1 – Exp 7)
+# Experiment-by-Experiment Technical Breakdown (Exp 1 – Exp 8V)
 
-This document provides an individual summary, architectural configuration, training dynamics, and key takeaways for each of the **eight experimental stages** (`Exp 1` through `Exp 7`, including Exp 3.5) plus a postscript run (Exp 8) conducted on 9x9 Go (`Chinese rules`, `Komi 7.0`, evaluated over `200` games at `1,200 playouts/move` against `SAI b8c160`).
+This document provides an individual summary, architectural configuration, training dynamics, and key takeaways for each of the **eight experimental stages** (`Exp 1` through `Exp 7`, including Exp 3.5) plus a postscript run (Exp 8 and Exp 8 Verification) conducted on 9x9 Go (`Chinese rules`, `Komi 7.0`, evaluated over `200` games at `1,200 playouts/move` against `SAI b8c160`).
 
 
 
@@ -9,9 +9,9 @@ This document provides an individual summary, architectural configuration, train
 ## Experiment 1: Baseline (`b6xc96h32` — Initial Muon + Gumbel AZ)
 
 ### 1. Objective & Configuration
-Establish a clean baseline using a compact 6-block Hybrid ResNet-Transformer (`96ch`, `3 heads x 32 dim`) trained with standard (un-split) Muon optimization and Gumbel AlphaZero self-play.
+Establish a clean baseline using a compact 6-block Hybrid ResNet-Transformer (`96ch`, `3 heads x 32 dim`) trained with standard Muon optimization and Gumbel AlphaZero self-play.
 * **Topology:** `b6xc96h32` (`Res-Res-Trans-Res-Res-Trans`, `ResidualChannels: 96`, `TransformerHeads: 3`, `head_dim: 32`)
-* **Training:** `512K` steps, standard un-split Muon optimizer, Gumbel AZ self-play
+* **Training:** `512K` steps, standard Muon optimizer, Gumbel AZ self-play
 
 ### 2. Benchmark Results (vs. `SAI b8c160`)
 * **Black (`W/D/L`):** `17 / 20 / 63` (Point Win Rate: `27.0%`)
@@ -20,16 +20,16 @@ Establish a clean baseline using a compact 6-block Hybrid ResNet-Transformer (`9
 
 ### 3. Key Findings
 * While the hybrid architecture successfully learned basic 9x9 tactics and endgame scoring, it remained nearly `200 Elo` behind the 8-block `160ch` ResNet (`SAI b8c160`) even after `512K` steps.
-* Orthogonalizing concatenated Q/K/V/Out projection matrices as a single block limited attention head specialization.
+* Without tailored normalization (RMSNormMask/Fixup), full tactical input features, and learning rate scaling, high Muon update steps struggled to refine late-game positional precision.
 
 ---
 
-## Experiment 2: Naive Width Scaling (`b6xc192h64` — Un-split Muon + Damped Restart)
+## Experiment 2: Naive Width Scaling (`b6xc192h64` — Muon + Damped Restart)
 
 ### 1. Objective & Configuration
 Test whether simply doubling network width (`96ch -> 192ch`, ~4x parameters) and increasing head dimension (`32 -> 64`) could close the `193 Elo` gap.
 * **Topology:** `b6xc192h64` (`ResidualChannels: 192`, `TransformerHeads: 3`, `head_dim: 64`)
-* **Training:** `392K` steps with 2-stage search scaling and a damped warm restart, using standard un-split Muon without width-adjusted LR scaling
+* **Training:** `392K` steps with 2-stage search scaling and a damped warm restart, using Muon without width-adjusted LR scaling
 
 ### 2. Benchmark Results (vs. `SAI b8c160`)
 * **Black (`W/D/L`):** `23 / 22 / 58` (Point Win Rate: `33.0%`)
@@ -38,18 +38,18 @@ Test whether simply doubling network width (`96ch -> 192ch`, ~4x parameters) and
 
 ### 3. Key Findings
 * Scaling up parameters improved strength by `+78 Elo` over Exp 1, but still fell short of `SAI b8c160` (`-115 Elo`) despite requiring roughly 4x the compute per step.
-* **Takeaway:** Raw parameter scaling without proper optimizer head-splitting and `muP` learning rate scaling yields diminishing returns.
+* **Takeaway:** Raw parameter scaling without proper normalization and `muP` learning rate scaling yields diminishing returns.
 
 *(Note: Due to randomized side assignment across 200 games, Black played 103 games and White played 97 games.)*
 
 ---
 
-## Experiment 3: Algorithmic "Giant Killing" (`b6xc96h32` — Head-Split Muon + RMSNormMask)
+## Experiment 3: Algorithmic "Giant Killing" (`b6xc96h32` — Muon + RMSNormMask & Tactical Features)
 
 ### 1. Objective & Configuration
 Return to the compact `b6xc96h32` (`96ch`) footprint and focus purely on optimization, normalization, and feature representation improvements.
 * **Topology:** `b6xc96h32` (`ResidualChannels: 96`, `TransformerHeads: 3`, `head_dim: 32`, `FinalBlockCgroupSize: 24` [`4 x 24ch` spatial RMSNormMask], `AttnLogitPenaltyCap: 30.0`, `Full 43ch Input`)
-* **Training:** `312K` steps single cycle (`Peak LR: 2.0e-2` with `muP` width adjustment), **Head-Split Muon** (orthogonalizing per `32`-dim head), 3-stage self-play curriculum (`150 -> 350 -> 500 playouts`)
+* **Training:** `312K` steps single cycle (`Peak LR: 2.0e-2` with `muP` width adjustment), **Muon**, 3-stage self-play curriculum (`150 -> 350 -> 500 playouts`)
 
 ### 2. Benchmark Results (vs. `SAI b8c160`)
 * **Black (`W/D/L`):** `31 / 26 / 39` (Point Win Rate: `45.8%`, Non-Loss: `59.4%`)
@@ -150,7 +150,7 @@ Test whether mixing self-play data from three distinct MCTS search personalities
 Evaluate the pure behavior of **100% Gumbel AlphaZero** (setting `--gumbel-playouts-threshold 400` so every move uses Sequential Halving at low playout counts) paired with Fixup normalization, `TransformerBlock + Muon`, and a 3-personality self-play mixture (`Balance` 47%, `Offense` 26.5%, `Defense` 26.5%) in a single `312K`-step cycle without warm restarts.
 * **Topology:** `b6xc96h32` (`Res-Res-Trans-Res-Res-Trans`, `ResidualChannels: 96`, `TransformerHeads: 3`, `head_dim: 32`, `FinalBlockCgroupSize: 32` [`3 x 32ch` spatial RMSNormMask], `BatchNormMode: fixup`, `AttnLogitPenaltyCap: 30.0`)
 * **Training & Self-Play Schedule (`312K` steps total):**
-  * **Optimizer:** `Head-Split Muon` (`WarmUpSteps: 12,000`, `LearningRateAnnealingCycle: 300,010` $\rightarrow$ trough at `312,010`), Peak LR adjusted from `2.0e-2` to **`4.0e-3 -> 3.0e-4`** at `12K` steps (`MuonAdamLrFactor: 0.25`), `MaxStepsPerRunning: 1,500 -> 2,500` at `72K` steps
+  * **Optimizer:** `Muon` (`WarmUpSteps: 12,000`, `LearningRateAnnealingCycle: 300,010` $\rightarrow$ trough at `312,010`), Peak LR adjusted from `2.0e-2` to **`4.0e-3 -> 3.0e-4`** at `12K` steps (`MuonAdamLrFactor: 0.25`), `MaxStepsPerRunning: 1,500 -> 2,500` at `72K` steps
   * **Search Budget:** `64 playouts` (`0 – 33K`) $\rightarrow$ `96 playouts` (`33K – 312K`), `100% Pure Gumbel`, mixed rules (`Chinese` & `Japanese`), dynamic komi, handicap up to 4 stones, and `2%` `7x7`/`8x8` boards
 
 ### 2. Benchmark Results (vs. `SAI b8c160` at `1,200 playouts`)
@@ -176,7 +176,7 @@ Evaluate the pure behavior of **100% Gumbel AlphaZero** (setting `--gumbel-playo
 ### 1. Objective & Configuration
 To verify the combined validity of all architectural, optimization, and self-play insights discovered across `Exp 1 – Exp 6`, we designed a unified single-cycle experiment using the compact **`b6xc128h32` (`RRTRRT`)** topology and evaluated its final strength against both `SAI b8c160` and the massive upstream `Sayuri b12xc384nbt` engine.
 * **Topology:** `b6xc128h32` (`Res-Res-Trans-Res-Res-Trans`, `ResidualChannels: 128`, `TransformerHeads: 4`, `head_dim: 32`, `TransformerFFNChannels: 512`, `PolicyHeadChannels: 48`, `ValueHeadChannels: 96`, `FinalBlockCgroupSize: 32` [`4 x 32ch` spatial RMSNormMask], `BatchNormMode: fixup`, `AttnLogitPenaltyCap: 30.0`)
-* **Optimizer & Clean SWA Termination:** `Head-Split Muon` (`WarmUpSteps: 12,000`, `Peak LR: 3.46e-3 -> 2.50e-4`, `LearningRateAnnealingCycle: 300,010` $\rightarrow$ trough at `312,010`, `MuonAdamLrFactor: 0.25`). Training was stopped cleanly at **`310,000` steps** (~400,000 self-play games) prior to the cosine cycle reset to guarantee zero LR-spike contamination in the trailing SWA checkpoints.
+* **Optimizer & Clean SWA Termination:** `Muon` (with head-split enabled in implementation; see README Revision Note) (`WarmUpSteps: 12,000`, `Peak LR: 3.46e-3 -> 2.50e-4`, `LearningRateAnnealingCycle: 300,010` $\rightarrow$ trough at `312,010`, `MuonAdamLrFactor: 0.25`). Training was stopped cleanly at **`310,000` steps** (~400,000 self-play games) prior to the cosine cycle reset to guarantee zero LR-spike contamination in the trailing SWA checkpoints.
 * **Two-Stage Gumbel Curriculum & 3-Personality Mixture:**
   * *Stage 1 (`0 – 100K` steps):* `128 playouts` (`100% Pure Gumbel`), `80%` 9x9 + `20%` 7x7/8x8 boards
   * *Stage 2 (`100K – 310K` steps):* `256 playouts` (Gumbel + PUCT hybrid), `95%` 9x9 + `5%` 7x7/8x8 boards (retaining `5%` auxiliary board sizes to prevent late-stage distribution contraction)
@@ -257,4 +257,42 @@ Due to an accidental configuration carryover, Stage 2 self-play and training set
 1. **Inference Search Calibration Eliminates Color Bias:** Lowering `--score-utility-factor` (`0.15 -> 0.06`), narrowing `--cpuct-init` (`0.70 -> 0.58`) to match the self-play worker distribution, and enabling mild LCB (`--lcb-reduction 0.20`) converted draws into decisive wins (`55D -> 41D`) and balanced Black (`50.97%`) and White (`52.58%`) performance against `SAI b8c160` (`+10.4 Elo`).
 2. **Value Foundation Matters (`Exp 7` vs. `Exp 8`):** While clean 8x symmetry augmentation enabled `Exp 8` to beat `SAI b8c160` in a single stage without curriculum transitions, `Exp 7`'s 2-stage curriculum still outperformed `Exp 8` against both `SAI b8c160` (`+16 Elo` vs. `+5.2 / +10.4 Elo`) and `Sayuri b12xc384nbt` (`-186 Elo` vs. `-243 Elo`), confirming the benefit of a small-board Pure Gumbel warm-start phase for stabilizing early value targets.
 3. **Generalization & Future Scope:** All findings in `Exp 1–8` apply specifically to zero-scratch 9x9 Go self-play using the lightweight `RRTRRT` trunk. Future work will explore `NorMuon` (`use_normuon=True`), `Aurora` optimization, late-stage `ns_steps` decay (`5 -> 2/1`), single-variable ablations, and automated `training.log`-driven curriculum switching.
+
+---
+
+## Appendix II: Exp 8 Verification Run (Diversity-Maximized Generalist)
+
+### 1. Objective & Setup (~30 Hours to 300K on RTX 5060)
+
+An Exp 8 verification run was conducted on an RTX 5060 over ~30 hours (`300K` steps) and ~55 hours total (`310K` steps) to test core hypotheses regarding the loss–strength paradox, pure generalist viability across various board sizes and rules, and SWA contamination boundaries without task-specific fine-tuning.
+
+* **Configuration:** `b6xc128h32` (`RRTRRT`) architecture utilizing the Muon optimizer with mixed board sizes, diverse rulesets, and specialized worker allocation.
+
+### 2. Training Curve & Loss Progression (`0K -> 310K`)
+<div align="center">
+  <img src="../experimental_results/exp8V/policy_wdl_overlay.png" alt="Exp 8 Verification vs Exp 7 Policy and WDL Loss Overlay" width="800"/>
+</div>
+
+* **Trajectory:** Loss metrics steadily decreased from early stages (`10K`) through mid-stage (`100K`, `200K`) toward late-stage convergence around `300K` and `310K`.
+
+### 3. 200-Game Benchmark Results (`300K SWA`, `1,200` Playouts/Move)
+
+Evaluated on 9x9 Chinese rules (`Komi 7.0`, no handicap) across 200 games:
+* **vs. `SAI b8c160` (Pre-tuned: `suf 0.08, fpu 0.25`):** `64W / 46D / 90L` (**Point Win Rate: `43.50%`**, **Est. Elo Diff: `-45 Elo`**, Non-Loss: `55.0%`)
+* **vs. `SAI b8c160` (Tuned: `suf 0.02, fpu 0.20`):** **`77W / 49D / 74L`** (**Point Win Rate: `50.75%`**, **Est. Elo Diff: `+5.2 Elo`**, Non-Loss: `63.0%`) — Defeated `SAI b8c160` as a pure generalist.
+* **vs. Upstream `Sayuri b12xc384nbt` (Tuned):** `18W / 46D / 136L` (**Point Win Rate: `20.50%`**, **Est. Elo Diff: `-236 Elo`**, Non-Loss: `32.0%`)
+
+### 4. Key Findings & SGF Analysis (3,200 Games)
+
+* **Loss–Strength Paradox:** Higher training losses improved generalization through increased target entropy from Pure Gumbel search and multi-board mixing.
+* **Self-Play Diversity (`3,200` Games):**
+  * *Defense (`850` games):* Focused on corner and side openings.
+  * *Offense (`850` games):* Focused on central *Tengen* openings.
+  * *Balance (`1,500` games):* Balanced both defensive and offensive strategies.
+  * *Endgame Density:* Averaged `64–70` moves per game with consistent draw (*Jigo*) rates at `Komi 7.0`.
+
+### 5. SWA Contamination Boundary & Reproducibility
+
+* **SWA Sweet Spot:** In a 200-game match, `300K` SWA outperformed `310K` SWA with a **`54.75%` win rate (`+34 Elo`)**, with optimal extraction occurring ~`10K–15K` steps before the cosine annealing trough.
+* **Environment & Inference:** Tested on Ubuntu 24.04.5 LTS with an NVIDIA RTX 5060 and TensorRT 10.13.2, utilizing standardized MCTS and scoring parameters (`--cpuct-init 1.1`, `--reuse-tree`, etc.).
 
