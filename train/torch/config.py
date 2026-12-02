@@ -157,6 +157,7 @@ class Config:
         self.attn_logit_penalty_cap = network.get("AttnLogitPenaltyCap", None)
         self.attn_logit_penalty_coeff = network.get("AttnLogitPenaltyCoeff", 1e-3)
         self.attn_logit_penalty_batch_frac = network.get("AttnLogitPenaltyBatchFrac", 1.0)
+        self.use_head_split = network.get("UseHeadSplitMuon", True)
 
         assert self.input_channels != None, "InputChannels is not specified."
         assert self.policy_head_channels != None, "PolicyHeadChannels or PolicyExtract is not specified."

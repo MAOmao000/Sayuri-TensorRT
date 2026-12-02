@@ -1705,6 +1705,7 @@ class TransformerAttentionBlock(nn.Module):
         # batch-sized Q/K rotation, instead of promoting the batch-sized rotation
         # intermediates to FP32. The trigonometric functions themselves remain FP32.
         self.learned_rope_cast_to_input_dtype = kwargs.get("learned_rope_cast_to_input_dtype", False)
+        self.use_head_split = kwargs.get("use_head_split", True)
 
         assert self.q_head_dim % 4 == 0, f"Query head dim must be divisible by 4 for 2D RoPE"
         assert self.num_heads % self.num_kv_heads == 0, \
@@ -1714,18 +1715,19 @@ class TransformerAttentionBlock(nn.Module):
         self.v_proj = torch.nn.Linear(channels, self.num_kv_heads * self.v_head_dim, bias=False)
         self.out_proj = torch.nn.Linear(self.num_heads * self.v_head_dim, channels, bias=False)
 
-        # --- Adding metadata for Muon Split ---
-        # For q_proj, k_proj, and v_proj, the output dimension (dim=0) is divided by the number of heads.
-        self.q_proj.weight._muon_num_splits = self.num_heads
-        self.q_proj.weight._muon_split_dim = 0
-        self.k_proj.weight._muon_num_splits = self.num_kv_heads
-        self.k_proj.weight._muon_split_dim = 0
-        self.v_proj.weight._muon_num_splits = self.num_kv_heads
-        self.v_proj.weight._muon_split_dim = 0
-        # The `out_proj` can also have its input dimension (dim=1) partitioned, given that
-        # it projects the outputs from each head independently.
-        self.out_proj.weight._muon_num_splits = self.num_heads
-        self.out_proj.weight._muon_split_dim = 1
+        if self.use_head_split:
+            # --- Adding metadata for Muon Split ---
+            # For q_proj, k_proj, and v_proj, the output dimension (dim=0) is divided by the number of heads.
+            self.q_proj.weight._muon_num_splits = self.num_heads
+            self.q_proj.weight._muon_split_dim = 0
+            self.k_proj.weight._muon_num_splits = self.num_kv_heads
+            self.k_proj.weight._muon_split_dim = 0
+            self.v_proj.weight._muon_num_splits = self.num_kv_heads
+            self.v_proj.weight._muon_split_dim = 0
+            # The `out_proj` can also have its input dimension (dim=1) partitioned, given that
+            # it projects the outputs from each head independently.
+            self.out_proj.weight._muon_num_splits = self.num_heads
+            self.out_proj.weight._muon_split_dim = 1
 
         # Run the Q, K, V projections as a single GEMM over the concatenated weights.
         # At these channel widths the projections are memory-bandwidth-bound, so reading the
@@ -2283,6 +2285,7 @@ class Network(nn.Module):
         self.tab_dilation = cfg.tab_dilation      # default:3
         self.use_flex_attention = cfg.use_flex_attention
         self.opt_name = cfg.optimizer
+        self.use_head_split = cfg.use_head_split
 
         num_transformer_blocks = self.construct_layers()
 
@@ -2455,6 +2458,7 @@ class Network(nn.Module):
                 blockargs["fused_qkv_proj"] = self.fused_qkv_proj  # default:True
                 blockargs["fused_swiglu_kernel"] = self.fused_swiglu_kernel  # default:True
                 blockargs["fused_rope_backward"] = self.fused_rope_backward  # default:True
+                blockargs["use_head_split"] = self.use_head_split
                 if component == "TransformerBlock":
                     block = TransformerAttentionBlock
                 else:
