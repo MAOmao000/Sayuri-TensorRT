@@ -76,10 +76,12 @@ bool IsDirectoryExist(const std::string& directory) {
     const auto handle = FindFirstFileA((directory + "\\*").c_str(), &dir);
     if (handle == INVALID_HANDLE_VALUE)
         return false;
+    FindClose(handle);
 #else
     DIR* dir = opendir(directory.c_str());
     if (!dir)
         return false;
+    closedir(dir);
 #endif
     return true;
 }
@@ -126,7 +128,7 @@ std::vector<std::string> GetDirectoryList(const std::string& directory) {
     if (handle == INVALID_HANDLE_VALUE)
         return result;
     do {
-        if ((dir.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        if ((dir.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
             result.emplace_back(dir.cFileName);
         }
     } while (FindNextFile(handle, &dir) != 0);

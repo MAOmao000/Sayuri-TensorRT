@@ -2180,43 +2180,43 @@ class TrainingPipe():
                     if math.isnan(running_loss_dict["prob_loss"]):
                         print(f" prob loss: NaN")
                     else:
-                        print(f" prob loss: {running_loss_dict["prob_loss"]/steps:.4f}")
+                        print(f" prob loss: {running_loss_dict['prob_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["aux_prob_loss"]):
                         print(f" aux prob loss: NaN")
                     else:
-                        print(f" aux prob loss: {running_loss_dict["aux_prob_loss"]/steps:.4f}")
+                        print(f" aux prob loss: {running_loss_dict['aux_prob_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["soft_prob_loss"]):
                         print(f" soft prob loss: NaN")
                     else:
-                        print(f" soft prob loss: {running_loss_dict["soft_prob_loss"]/steps:.4f}")
+                        print(f" soft prob loss: {running_loss_dict['soft_prob_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["soft_aux_prob_loss"]):
                         print(f" soft aux prob loss: NaN")
                     else:
-                        print(f" soft aux prob loss: {running_loss_dict["soft_aux_prob_loss"]/steps:.4f}")
+                        print(f" soft aux prob loss: {running_loss_dict['soft_aux_prob_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["optimistic_loss"]):
                         print(f" optimistic loss: NaN")
                     else:
-                        print(f" optimistic loss: {running_loss_dict["optimistic_loss"]/steps:.4f}")
+                        print(f" optimistic loss: {running_loss_dict['optimistic_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["ownership_loss"]):
                         print(f" ownership loss: NaN")
                     else:
-                        print(f" ownership loss: {running_loss_dict["ownership_loss"]/steps:.4f}")
+                        print(f" ownership loss: {running_loss_dict['ownership_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["wdl_loss"]):
                         print(f" wdl loss: NaN")
                     else:
-                        print(f" wdl loss: {running_loss_dict["wdl_loss"]/steps:.4f}")
+                        print(f" wdl loss: {running_loss_dict['wdl_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["q_vals_loss"]):
                         print(f" Q values loss: NaN")
                     else:
-                        print(f" Q values loss: {running_loss_dict["q_vals_loss"]/steps:.4f}")
+                        print(f" Q values loss: {running_loss_dict['q_vals_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["scores_loss"]):
                         print(f" scores loss: NaN")
                     else:
-                        print(f" scores loss: {running_loss_dict["scores_loss"]/steps:.4f}")
+                        print(f" scores loss: {running_loss_dict['scores_loss']/steps:.4f}")
                     if math.isnan(running_loss_dict["errors_loss"]):
                         print(f" errors loss: NaN")
                     else:
-                        print(f" errors loss: {running_loss_dict["errors_loss"]/steps:.4f}")
+                        print(f" errors loss: {running_loss_dict['errors_loss']/steps:.4f}")
                     keep_running = False
                     break
 

@@ -37,6 +37,9 @@ void Option::Adjust() {
 }
 
 std::string Option::GetCurrentVal() const {
+    if (val_list_.empty()) {
+        throw std::runtime_error("Option value list is empty.");
+    }
     return *std::rbegin(val_list_);
 }
 
@@ -61,7 +64,8 @@ std::string Option::TypeToString(Type type) const {
 
 void Option::HandleInvalid() const {
     if (use_max_ && use_min_) {
-        if (std::stof(max_) < std::stof(min_)) {
+        if ((type_ == Type::kInteger || type_ == Type::kFloating || type_ == Type::kDouble) &&
+            std::stod(max_) < std::stod(min_)) {
             auto out = std::ostringstream{};
             out << " Option Error :";
             out << " Max : " << max_ << " |";

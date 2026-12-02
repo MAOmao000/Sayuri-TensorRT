@@ -120,6 +120,9 @@ private:
         if (idx >= (int)val_list_.size()) {
             throw std::runtime_error("FancyGet() is overflow.");
         }
+        if (idx < -1) {
+            throw std::runtime_error("FancyGet() index is invalid.");
+        }
         if (idx >= 0) {
             val = val_list_[idx];
         } else {
@@ -237,6 +240,9 @@ extern std::unordered_map<std::string, Option> kOptionsMap;
 template <typename T, typename = std::enable_if_t<IS_SAME_ALL>>
 inline T GetOption(std::string key, int idx = -1) {
     auto it = kOptionsMap.find(key);
+    if (it == std::end(kOptionsMap)) {
+        throw std::runtime_error("Option key not found: " + key);
+    }
     T val = it->second.Get<T>(idx);
     return val;
 }
@@ -268,16 +274,25 @@ inline bool SetOption(std::string key, std::string val, bool as_default = false)
 
 inline int GetOptionCount(std::string key) {
     auto it = kOptionsMap.find(key);
+    if (it == std::end(kOptionsMap)) {
+        throw std::runtime_error("Option key not found: " + key);
+    }
     return it->second.Count();
 }
 
 inline bool IsOptionDefault(std::string key) {
     auto it = kOptionsMap.find(key);
+    if (it == std::end(kOptionsMap)) {
+        throw std::runtime_error("Option key not found: " + key);
+    }
     return it->second.IsDefault();
 }
 
 inline void UniqueOption(std::string key) {
     auto it = kOptionsMap.find(key);
+    if (it == std::end(kOptionsMap)) {
+        throw std::runtime_error("Option key not found: " + key);
+    }
     it->second.Unique();
 }
 

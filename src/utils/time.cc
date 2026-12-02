@@ -4,28 +4,31 @@
 #include <cstring>
 #include <ctime>
 #include <iostream>
+#include <random>
 
 const std::string CurrentDateTime() {
     time_t now = time(0);
-    struct tm tstruct;
+    struct tm tstruct {};
     char buf[80];
-    tstruct = *localtime(&now);
+#ifdef WIN32
+    localtime_s(&tstruct, &now);
+#else
+    localtime_r(&now, &tstruct);
+#endif
     strftime(buf, sizeof(buf), "%Y-%m-%d-%X", &tstruct);
 
     return buf;
 }
 
 std::uint64_t GetTimeHash() {
-    time_t now = time(0);
-    struct tm tstruct;
-    tstruct = *localtime(&now);
-
-    size_t bufsize = sizeof(struct tm);
-    std::vector<char> buf(bufsize);
-    std::memcpy(buf.data(), &tstruct, bufsize);
-    std::string timebuf(buf.data(), buf.data() + bufsize);
-
-    return std::hash<std::string>()(timebuf);
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::high_resolution_clock::now().time_since_epoch())
+                            .count();
+    std::random_device rd;
+    const std::uint64_t seed = static_cast<std::uint64_t>(now_ns) ^
+                               (static_cast<std::uint64_t>(rd()) << 32) ^
+                               static_cast<std::uint64_t>(rd());
+    return std::hash<std::uint64_t>{}(seed);
 }
 
 Timer::Timer() {

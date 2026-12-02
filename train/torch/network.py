@@ -2475,8 +2475,8 @@ class Network(nn.Module):
             if key == "BottleneckChannels" :
                 blockargs["bottleneck_channels"] = value
             elif key == "SeRatio" :
+                assert channels % value == 0, ""
                 blockargs["se_size"] = channels // value
-                assert channels % self.se_ratio == 0, ""
             elif key == "FfnExpansionRatio":
                 blockargs["ffn_expansion_ratio"] = value
             elif key == "TransformerDropRate":
@@ -2485,7 +2485,7 @@ class Network(nn.Module):
                 blockargs["attention_qk_norm"] = value
             elif key == "TransformerHeads":
                 blockargs["transformer_heads"] = value
-            elif key == "TransformerKVHheads":
+            elif key == "TransformerKVHeads":
                 blockargs["transformer_kv_heads"] = value
             elif key == "AttentionQueryHeadDim":
                 blockargs["attention_query_head_dim"] = value
@@ -2659,7 +2659,7 @@ class Network(nn.Module):
         if self.tab_module is not None:  # default:None
             tab_keys, tab_queries = self.tab_module(x, mask)
             block_shared_data[TAB_KQ] = TABKeyQueryData(keys=tab_keys, queries=tab_queries)
-        if self.use_flex_attention:
+        if self.use_flex_attention and not torch.onnx.is_in_onnx_export():
             block_shared_data[FLEX_BLOCK_MASK] = build_flex_attention_block_mask(mask)
         if self.attn_logit_penalty_cap is not None:
             pen_batch_items = max(1, int(math.ceil(mask.shape[0] * self.attn_logit_penalty_batch_frac)))
@@ -2960,7 +2960,10 @@ class Network(nn.Module):
             a.data = accum_weights(a.data, b.data, swa_count)
 
         for a, b in zip(self.buffers(), other_network.buffers()):
-            a.data = accum_weights(a.data, b.data, swa_count)
+            if a.is_floating_point():
+                a.data = accum_weights(a.data, b.data, swa_count)
+            else:
+                a.data.copy_(b.data)
 
     def get_meta_data(self):
         stack_name = self.get_stack_name(self.stack)

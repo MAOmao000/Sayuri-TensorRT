@@ -1,13 +1,14 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 // Get current date/time, format is YYYY-MM-DD-HH:mm:ss
 const std::string CurrentDateTime();
 
-// Reture the time hash base on localtime().
+// Return a unique time-based hash.
 std::uint64_t GetTimeHash();
 
 class Timer {

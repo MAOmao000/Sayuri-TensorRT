@@ -266,6 +266,7 @@ bool TrtForwardPipe::TrtEngine::Build(bool dump_gpu_info,
     if (!CreatePlan(network, config, builder, max_batch_, logger)) {
         return false;
     }
+    FreeCudaWeights();
 
     TRT_ASSERT(context_->execution_context_->setOptimizationProfileAsync(0, cudaStreamPerThread));
     cuda::ReportCUDAErrors(cudaStreamSynchronize(cudaStreamPerThread));

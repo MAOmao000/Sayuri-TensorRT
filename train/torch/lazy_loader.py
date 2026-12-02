@@ -26,7 +26,7 @@ class ShuffleBuffer:
 
 class DataLoader:
     def __init__(self, filenames, data_writer, stream_loader, stream_parser):
-        self.done = filenames
+        self.done = list(filenames)
         self.tasks = list()
 
         self.parser = stream_parser
@@ -147,7 +147,7 @@ def _gather_batch(config, data_readers, batch_writer):
                 outs = shuf_buff.insert_item_and_pop(item)
                 if outs is not None:
                     stop = True
-            except:
+            except Exception:
                 return
 
     # Now, start to prepare the batch. It significantly improve
@@ -168,14 +168,14 @@ def _gather_batch(config, data_readers, batch_writer):
                         data_list.append(outs)
                         if len(data_list) >= config.batch_size:
                             break
-                except:
+                except Exception:
                     return
 
         # Send the batch.
         batch = batch_gen.func(data_list)
         try:
             batch_writer.send(batch)
-        except:
+        except Exception:
             return
 
 def LazyLoader(*args, **kwargs):
@@ -231,7 +231,7 @@ def LazyLoader(*args, **kwargs):
                     try:
                         _ = data_readers[idx].recv()
                         continue
-                    except:
+                    except Exception:
                         pass
                 data_readers[idx].close()
             batch_reader.close()
@@ -241,5 +241,5 @@ def LazyLoader(*args, **kwargs):
         try:
             batch = batch_reader.recv()
             yield batch
-        except:
+        except Exception:
             return
