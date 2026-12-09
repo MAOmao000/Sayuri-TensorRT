@@ -1,6 +1,6 @@
-# Experiment-by-Experiment Technical Breakdown (Exp 1 – Exp 8V)
+# Experiment-by-Experiment Technical Breakdown (Exp 1 – Exp 8V & Pure Attention Trunk)
 
-This document provides an individual summary, architectural configuration, training dynamics, and key takeaways for each of the **eight experimental stages** (`Exp 1` through `Exp 7`, including Exp 3.5) plus a postscript run (Exp 8 and Exp 8 Verification) conducted on 9x9 Go (`Chinese rules`, `Komi 7.0`, evaluated over `200` games at `1,200 playouts/move` against `SAI b8c160`).
+This document provides an individual summary, architectural configuration, training dynamics, and key takeaways for each of the **eight experimental stages** (`Exp 1` through `Exp 7`, including Exp 3.5) plus a postscript run (Exp 8 and Exp 8 Verification, and the Pure Attention Trunk Head-Split Muon Ablation) conducted on 9x9 Go (`Chinese rules`, `Komi 7.0`, evaluated over `200` games at `1,200 playouts/move` against `SAI b8c160`).
 
 
 
@@ -295,4 +295,77 @@ Evaluated on 9x9 Chinese rules (`Komi 7.0`, no handicap) across 200 games:
 
 * **SWA Sweet Spot:** In a 200-game match, `300K` SWA outperformed `310K` SWA with a **`54.75%` win rate (`+34 Elo`)**, with optimal extraction occurring ~`10K–15K` steps before the cosine annealing trough.
 * **Environment & Inference:** Tested on Ubuntu 24.04.5 LTS with an NVIDIA RTX 5060 and TensorRT 10.13.2, utilizing standardized MCTS and scoring parameters (`--cpuct-init 1.1`, `--reuse-tree`, etc.).
+
+---
+
+## Appendix III: Pure Attention Trunk (`b4xc128h16` / `TTTT`) & Head-Split Muon Ablation
+
+### 1. Experimental Setup & Isolation Design
+To verify whether our Muon + Gumbel AlphaZero stabilization recipe depends on convolutional inductive bias in the trunk, and to strictly isolate the effect of per-head orthogonalization (`UseHeadSplitMuon`), we conducted two controlled 300K-step runs on a **4-block Pure Attention Trunk (`b4xc128h16`, `TTTT`)**:
+
+* **Architecture:** 4-block Pure Attention (`TTTT`, `ResidualChannels: 128`, `TransformerHeads: 8`, `head_dim: 16`, `TransformerFFNRatio: 4` with `UseSwiGLU: true` and `TransformerFFNDepthwiseConv: true`, `BatchNormMode: fixup`, `Activation: silu`, `PolicyHeadType: RepLK`, `FinalBlockCgroupSize: 32`, `AttnLogitPenaltyCap: 30.0`).
+* **Training Hyperparameters (Zero-Tuning Transfer):** Single-stage 300K-step cycle (`BatchSize: 256`, ~384K–400K self-play games), `Muon` (`Peak LR: 3.46e-3`, cosine decay target `2.50e-4`, `WarmUpSteps: 12,000`, `LearningRateAnnealingCycle: 300,010`) + auxiliary `AdamW` (`MuonAdamLrFactor: 0.25`), `UseBatchedMuonNs: true`, `UseForeachAuxAdam: true`, 3-personality MCTS self-play mixture (`Balance` ~47%, `Defense` ~26.5%, `Offense` ~26.5%), `SwaSteps: 500`, `SwaMaxCount: 16`.
+* **Isolated Variable (`UseHeadSplitMuon`):**
+  * **Run A (`Un-Split Muon`):** `UseHeadSplitMuon: false` (full-matrix Newton-Schulz orthogonalization across all 8 heads).
+  * **Run B (`Head-Split Muon`):** `UseHeadSplitMuon: true` (independent per-head Newton-Schulz orthogonalization on `8 heads × 16 head_dim`).
+* **Unified Evaluation Settings:** `300K SWA` checkpoints evaluated over 200 games on 9x9 Chinese rules (`Komi 7.0`, `1,200 playouts/move`) with `--cpuct-init 1.1 --lcb-reduction 0.30 --score-utility-factor 0.02 --fpu-reduction 0.2 --use-optimistic-policy --reuse-tree`.
+
+---
+
+### 2. Step-by-Step Training Trajectory & Loss Dynamics (`0K -> 300K`)
+
+<div align="center">
+  <img src="../experimental_results/head_split_muon/policy_wdl_overlay.png" alt="Head-Split vs Un-Split Muon Policy and WDL Loss Comparison" width="800"/>
+</div>
+
+Unlike the smooth monotonic descent of Run A (`Un-Split`), Run B (`Head-Split`) exhibited a distinct **multi-phase trajectory** driven by early per-head specialization and mid-training self-play regime shifts:
+
+| Step | Metric | Run A: Un-Split (`false`) | Run B: Head-Split (`true`) | Behavioral Phase & Analysis |
+| :--- | :--- | :---: | :---: | :--- |
+| **20K** | `prob` / `wdl` / `scores` | `2.98` / **`0.4891`** / `0.1513` | `2.9829` / `0.5189` / **`0.1110`** | Initial `wdl` lag in Run B, while `scores` & `ownership` (`0.6715` vs `0.6985`) converge faster. |
+| **30K** | `prob` / `wdl` | `~2.48` / `~0.481` | `2.4767` / `0.4809` | **First Convergence:** Run B catches up completely in both policy and value loss. |
+| **50K** | `all` / `prob` / `wdl` | **`4.7228` / `2.0935` / `0.4858`** | `5.1280` / `2.3266` / `0.5110` | **Self-Play Acceleration:** Run B `wdl` rebounds as self-play reaches tight 9x9 komi equilibrium; wall-clock time per 10K steps drops by ~10 min. |
+| **70K** | `prob` / `wdl` | `~2.25` / `~0.493` | `2.4193` / `0.5218` | **Policy-Value Decoupling:** `prob` tracks Run A closely while `wdl` climbs due to high-entropy endgame reversals. |
+| **95.5K** | `wdl` (Peak Rebound) | `~0.502` | `0.5398` (Peak) | Run B hits its `wdl` rebound peak ~16.5K steps earlier than Run A (`~112K` peak). |
+| **130K** | `all` / `prob` / `wdl` | `~4.42` / `~1.88` / `~0.501` | `4.4754` / `1.8795` / `0.5217` | Opening meta-game shifts from Tengen (`E5`) to Star (`D5->D5`); `wdl` begins gradual descent. |
+| **170K** | `all` / `prob` / `wdl` / `scores` | `4.2103` / `1.7626` / **`0.4908`** / `0.0736` | **`4.1863` / `1.7277`** / `0.5104` / `0.0738` | Run B overtakes Run A in `all` & `prob` loss; `ownership` (`0.6751` vs `0.6738`) and `scores` equalize. |
+| **190K** | `prob` / `wdl` | `~1.66` / `~0.499` | `1.6611` / `0.4983` | **Second Convergence:** Run B breaks below `0.50` `wdl` and rejoins Run A's trajectory. |
+| **250K** | `all` / `prob` / `wdl` | `~3.88` / `~1.55` / `~0.468` | `3.8862` / `1.5492` / `0.4710` | Parallel late-stage annealing descent (`LR: 5.77e-4`). |
+| **300K** | **`all` / `prob` / `wdl` / `scores`** | `3.7918` / `1.5103` / **`0.4536`** / `0.0635` | **`3.7709` / `1.4908`** / `0.4630` / **`0.0617`** | **Final Checkpoint:** Run B finishes lower in `all`, `prob`, and `scores`; Run A retains a `-0.0094` edge in `wdl`. |
+
+* **Wall-Clock Training Throughput (`300K` Steps):**
+  * **Run A (`Un-Split`):** `~64.5 hours`
+  * **Run B (`Head-Split`):** `~60.5 hours` (**`-4.0 hours` / `-6.2%` faster**), driven by faster MCTS tree reuse and lower search branching during mid-training (`50K–170K`, saving ~10 minutes per 10K steps) alongside batched small-matrix Newton-Schulz iterations (`UseBatchedMuonNs`).
+
+---
+
+### 3. Self-Play SGF Behavioral Analysis (`3,200` Games across Workers)
+Inspecting 3,200 self-play SGF records from Run B across checkpoints (`50K`, `70K`, `130K`) revealed why mid-training `wdl loss` inflated without any degradation in playing strength:
+
+1. **Convergence onto 9x9 Theoretical Komi Equilibrium:**
+   * By `50K–70K` steps, `Defense` and `Balance` workers converged onto tight win-rate parity around 9x9 Go's theoretical komi (`KM 6.5`: `52.1%` Black / `47.9%` White; `KM 7.0`: `44.0%` Black / `48.3%` White / `7.7%` *Jigo*; `KM 7.5`: `48.4%` Black / `51.6%` White).
+   * In `KM 7.0` games at `70K`, **54.4% (141 / 259 games) were come-from-behind victories**, demonstrating sharp endgame fighting rather than passive draw lines.
+2. **Spontaneous Opening Meta-Game Rotation (No Mode Collapse):**
+   * Rather than collapsing onto a single opening sequence, the 3 personalities dynamically rotated their dominant opening preferences across training stages:
+     * **50K (`Balance`):** Dominated by Tengen (`E5 -> C6`: `54.4%`) and Komoku (`D6 -> D6`: `32.5%`).
+     * **70K:** `Balance` (`E5 -> C6`: `42.9%`) and `Offense` (`E5 -> C6`: `53.6%`) focused on Tengen, while `Defense` shifted to Star openings (`D5 -> C6`: `31.4%`, `D5 -> D5`: `18.0%`).
+     * **130K:** `Balance` (`D5 -> D5`: `43.3%`) and `Offense` (`D5 -> D5`: `36.8%`, `E5 -> C5`: `17.4%`) rotated to double-Star and aggressive attachment lines, while `Defense` counter-rotated back to Tengen (`E5 -> C6`: `48.8%`).
+3. **Cross-Board-Size Generalization Without Convolutions:**
+   * Despite having zero convolutional layers in the trunk, the 4-block Pure Attention model accurately learned the distinct komi equilibria for `7x7` (`KM 7.0`: `50.0%` *Jigo* rate), `8x8` (`KM 7.5`: `57.1%` Black / `42.9%` White), and `9x9` (`KM 7.0`: `10–15%` *Jigo* rate) simultaneously.
+
+---
+
+### 4. Complete 200-Game Benchmark Breakdown (`300K SWA`, `1,200` Playouts/Move)
+
+| Matchup (200 Games @ 1,200 playouts, Tuned Inference) | Black (`W/D/L`, Win%) | White (`W/D/L`, Win%) | Total (`W/D/L`) | **Point Win Rate** | **Est. Elo (95% CI)** | Non-Loss (`W+D`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`TTTT (Un-split)` vs. `SAI b8c160`** | `49 / 25 / 28` (`60.29%`) | `36 / 21 / 41` (`47.45%`) | `85 / 46 / 69` | **`54.00%`** | **`+28 (−14 to +71)`** | `65.5%` |
+| **`TTTT (Head-Split)` vs. `SAI b8c160`** | `40 / 23 / 31` (`54.79%`) | `47 / 26 / 33` (`56.60%`) | `87 / 49 / 64` | **`55.75%`** | **`+40 (−2 to +83)`** | `68.0%` |
+| **`TTTT (Un-split)` vs. `Sayuri b12xc384nbt`** | `17 / 18 / 67` (`25.49%`) | `11 / 21 / 66` (`21.94%`) | `28 / 39 / 133` | **`23.75%`** | **`-203 (−255 to −157)`** | `33.5%` |
+| **`TTTT (Head-Split)` vs. `Sayuri b12xc384nbt`** | `25 / 21 / 58` (`34.13%`) | `21 / 16 / 59` (`30.21%`) | `46 / 37 / 117` | **`32.25%`** | **`-129 (−177 to −85)`** | `41.5%` |
+| **`TTTT (Head-Split)` vs. `TTTT (Un-split)`** | `29 / 29 / 41` (`43.94%`) | `26 / 32 / 43` (`41.58%`) | `55 / 61 / 84` | **`42.75%`** | **`-51 (−92 to −11)`** | `58.0%` |
+
+#### Interpretation of Results
+* **Out-of-Distribution Tactical Sharpness (`Head-Split`):** Per-head orthogonalization (`head_dim: 16`) produced the lowest `prob loss` (`1.4908`) and `scores loss` (`0.0617`) across all 300K runs, translating into our strongest external benchmark results (`+40 Elo` vs. `SAI b8c160` and `-129 Elo` vs. the 12-block `384ch` upstream `Sayuri`—a `+74 Elo` jump over the un-split run against upstream `Sayuri`).
+* **Intra-Architecture Endgame Precision (`Un-Split`):** In direct head-to-head play between the two `b4xc128h16` models (`30.5%` draws), full-matrix orthogonalization prevailed (`+51 Elo` for `Un-Split`), consistent with its superior `wdl loss` (`0.4536` vs. `0.4630`) when resolving razor-thin half-point boundaries against an opponent sharing the same architectural inductive bias.
 
