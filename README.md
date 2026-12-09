@@ -18,8 +18,9 @@
 
 This repository contains experimental results, training configurations, and logs aimed at reaching the playing strength of **SAI** (*Sensible Artificial Intelligence*) using compact **Hybrid ResNet-Transformer** and **Pure Attention Trunk** architectures trained with **Muon** and **Gumbel AlphaZero** on top of the open-source Sayuri engine.
 
-> **⚠ Note on Releases & Precompiled Binaries:**  
-> This is an active research fork of [Sayuri](https://github.com/CGLemon/Sayuri.git). **No precompiled binaries or GitHub Releases are published here**—please build from source using [Section 11: Requirements, Build & Configuration Reference](#11-requirements-build--configuration-reference) or explore the training logs and benchmark results directly.
+> **📦 Precompiled Windows Binaries & Trained Weights:**  
+> Precompiled **9x9-specialized Windows (`x64`) TensorRT binaries** (`CUDA 12.9 / TRT 10.13` and `CUDA 13.4 / TRT 11.3`) are available on the **[GitHub Releases](../../releases)** page.  
+> Trained `.onnx` network weights for each experiment (such as `Exp 7` and `TTTT`) can be downloaded directly from [`./experimental_results`](./experimental_results). For **Linux** or custom builds, please compile from source using [Section 11: Requirements, Build & Configuration Reference](#11-requirements-build--configuration-reference).
 
 > **📝 Revision Note:**  
 > While `Exp 1–8` were conducted with head-split orthogonalization enabled in the Muon optimizer (`UseHeadSplitMuon: true`), community discussions around KataGo and Muon suggest that head-splitting does not consistently yield clear improvements. To isolate this variable directly, we added a controlled single-variable ablation on our Pure Attention Trunk (`b4xc128h16`, comparing `UseHeadSplitMuon: false` vs. `true` under identical hyperparameters and inference flags; see [Section 7.1](#71-head-split-muon-ablation-useheadsplitmuon-true-vs-false)).
@@ -404,6 +405,21 @@ Beyond board game AI, the training dynamics observed in `Exp 1 – Exp 6` offer 
 ```bash
 cmake .. -DBLAS_BACKEND=TENSORRT -DUSE_ZLIB=1 -DSPECIFIC_BOARD_SIZE=9 -DBOARD_SIZE=9 -DONNX_ROOT_DIR=~/Downloads/onnxruntime-linux-x64-1.25.1
 cmake --build .
+
+### Windows Quick Start (Sabaki / GoGui)
+
+1. **Download Binary & Model:**
+   * Download the Windows `.zip` matching your environment (`trt10.13-cuda12.9` or `trt11.3-cuda13.4`) from **[Releases](../../releases)** and extract it.
+   * Download a trained `*-swa.onnx` weight file from [`./experimental_results`](./experimental_results) (e.g., `exp7` for best all-around balance, or `head_split_muon` for the Pure Attention `TTTT` model).
+2. **Register in Sabaki:**
+   * Open [Sabaki](https://github.com/SabakiHQ/Sabaki) and navigate to **`Engines` → `Manage Engines...` → `Add`**.
+   * Set **Path** to the extracted `sayuri.exe` (or `sayuri9x9.exe`).
+   * Set **Arguments** (example using `Exp 7` neutral settings):
+     ```text
+     -t 8 -b 4 -w <path-to-model-swa.onnx> --use-optimistic-policy --scoring-rule area -p 1200 --reuse-tree --lcb-reduction 0.0 --score-utility-factor 0.15 --cpuct-init 0.70
+     ```
+3. **Play 9x9 Go:**
+   * Create a new game (`File` → `New...`) with **Board Size `9 × 9`** and **Komi `7.0`**. *(Note: The first move may take ~10–30 seconds while TensorRT compiles and caches the execution engine.)*
 
 # Example neutral-inference run (see Section 6.2 for opponent-tuned flags)
 ./sayuri -t 10 -b 5 \
