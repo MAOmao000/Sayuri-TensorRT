@@ -405,6 +405,7 @@ Beyond board game AI, the training dynamics observed in `Exp 1 – Exp 6` offer 
 ```bash
 cmake .. -DBLAS_BACKEND=TENSORRT -DUSE_ZLIB=1 -DSPECIFIC_BOARD_SIZE=9 -DBOARD_SIZE=9 -DONNX_ROOT_DIR=~/Downloads/onnxruntime-linux-x64-1.25.1
 cmake --build .
+```
 
 ### Windows Quick Start (Sabaki / GoGui)
 
