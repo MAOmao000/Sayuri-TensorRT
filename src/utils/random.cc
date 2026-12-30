@@ -1,6 +1,8 @@
 #include "utils/random.h"
 
+#include <atomic>
 #include <chrono>
+#include "utils/option.h"
 
 namespace random_utils {
 
@@ -19,6 +21,22 @@ constexpr std::uint64_t Rotl(const std::uint64_t x, const int k) {
 }
 
 std::uint64_t ResolveSeed(std::uint64_t seed) {
+    // Use a fixed seed if a seed >= 0 is specified in the options
+    int opt_seed = -1;
+    try {
+        opt_seed = GetOption<int>("seed");
+    } catch (...) {
+        // Fallback for cases where this is called before options are initialized
+    }
+
+    if (opt_seed >= 0) {
+        // In a multi-threaded environment, increment a deterministic atomic counter to ensure
+        // that each thread has a distinct sequence of random numbers.
+        static std::atomic<std::uint64_t> thread_counter{0};
+        return static_cast<std::uint64_t>(opt_seed) + thread_counter.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Fallback to default behavior if --seed is not specified or set to -1
     if (seed == kThreadSeed) {
         // Get the seed from thread ID.
         auto thread_id = std::hash<std::thread::id>()(std::this_thread::get_id());

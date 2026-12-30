@@ -22,6 +22,7 @@ void ArgsParser::InitOptionsMap() const {
     kOptionsMap["help"] << Option::SetOption(false);
     kOptionsMap["mode"] << Option::SetOption(std::string{"gtp"});
     kOptionsMap["inputs"] << Option::SetOption(std::string{});
+    kOptionsMap["seed"] << Option::SetOption(-1); // [Addition] Default is -1 (random)
 
     // engine options
     kOptionsMap["ponder"] << Option::SetOption(false);
@@ -713,6 +714,12 @@ void ArgsParser::Parse(Splitter& spt) {
         }
     }
 
+    // [Addition] Reading the --seed option
+    if (const auto res = spt.FindNext("--seed")) {
+        SetOption("seed", res->Get<int>());
+        spt.RemoveSlice(res->Index() - 1, res->Index() + 1);
+    }
+
     if (const auto res = spt.FindNext("--ponder-factor")) {
         if (IsParameter(res->Get<>())) {
             SetOption("ponder_factor", res->Get<int>());
@@ -1047,6 +1054,9 @@ void ArgsParser::DumpHelper() const {
 
         << "\t--playouts, -p <integer>\n"
         << "\t\tThe number of maximum playouts.\n\n"
+
+        << "\t--seed <integer>\n"
+        << "\t\tSet random seed for reproducibility (-1 for random).\n\n"
 
         << "\t--const-time <integer>\n"
         << "\t\tConst time of search per move in seconds.\n\n"

@@ -33,6 +33,12 @@ function main_loop()
     mkdir -p $SELFPLAY_DIR
     mkdir -p $WEIGHTS_DIR
 
+    # Extract base seed from config file (defaults to -1 if not specified)
+    BASE_SEED=$(grep -E '^[[:space:]]*--seed[[:space:]]+' "$CONFIG_FILE" | tail -n 1 | awk '{print $2}' | tr -d '\r')
+    if [ -z "$BASE_SEED" ]; then
+        BASE_SEED=-1
+    fi
+
     while true
     do
         # Stop the loop if we find the kill file.
@@ -41,11 +47,22 @@ function main_loop()
             break
         fi
 
+        # Compute deterministic seed based on existing generated chunks (supports resume & avoids duplicates)
+        SEED_ARG=""
+        if [ "$BASE_SEED" -ge 0 ]; then
+            EXISTING_CHUNKS=$(find "$SELFPLAY_DIR" -type f 2>/dev/null | wc -l)
+            CURRENT_SEED=$((BASE_SEED + EXISTING_CHUNKS * 100))
+            SEED_ARG="--seed $CURRENT_SEED"
+        fi
+
         # Do the self-play.
         ENGINE_PLAY_CMD="./sayuri --mode selfplay --config $CONFIG_FILE"
         ENGINE_PLAY_CMD="$ENGINE_PLAY_CMD $GPU_FLAG"
         ENGINE_PLAY_CMD="$ENGINE_PLAY_CMD --target-directory $SELFPLAY_DIR"
         ENGINE_PLAY_CMD="$ENGINE_PLAY_CMD --weights-dir $WEIGHTS_DIR"
+        if [ -n "$SEED_ARG" ]; then
+            ENGINE_PLAY_CMD="$ENGINE_PLAY_CMD $SEED_ARG"
+        fi
 
         echo $ENGINE_PLAY_CMD
         $ENGINE_PLAY_CMD

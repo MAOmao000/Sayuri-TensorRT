@@ -71,6 +71,7 @@ class LoaderConfig:
         self.buffer_size = 0
         self.batch_size = 0
         self.flag = None
+        self.seed = None
 
     def valid(self):
         if len(self.filenames) <= 0 or \
@@ -113,7 +114,9 @@ class LoaderFlag:
         with self.flag.get_lock():
             self.flag.value = self.SUSPEND
 
-def _load_from_files(config, data_writer):
+def _load_from_files(config, data_writer, worker_id=0):
+    if config.seed is not None and config.seed >= 0:
+        random.seed(config.seed + worker_id)
     # Load the data from disk. Suggest to design a heavy stream parser instead 
     # of heavy batch generator. It is because that N workers execute the 
     # parser function, only one worker executes generator function.
@@ -189,6 +192,7 @@ def LazyLoader(*args, **kwargs):
     config.buffer_size = kwargs.get("buffer_size", 0)
     config.batch_size = kwargs.get("batch_size", 0)
     config.flag = kwargs.get("flag", LoaderFlag())
+    config.seed = kwargs.get("seed", None)
 
     if not config.valid():
         print("Config is invalid. Please check your setting.")
@@ -198,7 +202,7 @@ def LazyLoader(*args, **kwargs):
     data_readers = list()
     batch_reader, batch_writer = mp.Pipe(duplex=False)
 
-    for _ in range(config.num_workers):
+    for worker_id in range(config.num_workers):
         # One process uses one pipe.
         data_reader, data_writer = mp.Pipe(duplex=False)
         data_readers.append(data_reader)
@@ -206,7 +210,7 @@ def LazyLoader(*args, **kwargs):
         # Create one SMP process.
         p = mp.Process(
                 target=_load_from_files,
-                args=(config, data_writer),
+                args=(config, data_writer, worker_id),
                 daemon=True
             )
         p.start()
