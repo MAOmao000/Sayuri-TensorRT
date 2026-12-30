@@ -11,6 +11,17 @@ import math
 import struct
 import sys
 
+try:
+    from sayuri.fused_rope import learnable_rope_qkv
+except ImportError:
+    learnable_rope_qkv = None
+
+try:
+    from sayuri.fused_swiglu import fused_swiglu, is_supported_shape
+except ImportError:
+    fused_swiglu = None
+    is_supported_shape = lambda *args, **kwargs: False
+
 from symmetry import torch_symmetry
 
 CRAZY_NEGATIVE_VALUE = -5000.0
@@ -126,31 +137,24 @@ def init_weights(tensor, activation, scale, fan_tensor=None):
         torch.nn.init.trunc_normal_(tensor, mean=0.0, std=std, a=-2.0*std, b=2.0*std)
 
 # It is imported from KataGo.
-class SoftPlusWithGradientFloorFunction(torch.autograd.Function):
+def softplus_with_gradient_floor(x: torch.Tensor, grad_floor: float, square: bool) -> torch.Tensor:
     """
     Same as softplus, except on backward pass, we never let the gradient decrease below grad_floor.
     Equivalent to having a dynamic learning rate depending on stop_grad(x) where x is the input.
     If square, then also squares the result while halving the input, and still also keeping the same gradient.
-    """
-    @staticmethod
-    def forward(ctx, x: torch.Tensor, grad_floor: float, square: bool):
-        ctx.save_for_backward(x)
-        ctx.grad_floor = grad_floor # grad_floor is not a tensor
-        if square:
-            return torch.square(F.softplus(0.5 * x))
-        else:
-            return F.softplus(x)
 
-    @staticmethod
-    def backward(ctx, grad_output: torch.Tensor):
-        (x,) = ctx.saved_tensors
-        grad_floor = ctx.grad_floor
-        grad_x = None
-        grad_grad_floor = None
-        grad_square = None
-        if ctx.needs_input_grad[0]:
-            grad_x = grad_output * (grad_floor + (1.0 - grad_floor) / (1.0 + torch.exp(-x)))
-        return grad_x, grad_grad_floor, grad_square
+    An implementation that ensures the forward and backward passes match perfectly, without using `torch.autograd.Function`.
+    Constructed such that the backward derivative is `grad_floor * 1.0 + (1.0 - grad_floor) * sigmoid(x)`.
+    """
+    if square:
+        y = torch.square(F.softplus(0.5 * x))
+    else:
+        y = F.softplus(x)
+
+    # Keep the forward value as y, but adjust only the backward gradient to (1 - grad_floor)*dy/dx + grad_floor.
+    # ※ Surrogate gradient representation that strictly reproduces the behavior of the original code
+    surrogate = grad_floor * x + (1.0 - grad_floor) * F.softplus(x)
+    return y.detach() + (surrogate - surrogate.detach())
 
 class CustomIdentity(nn.Module):
     def __init__(self):
@@ -1355,26 +1359,32 @@ class RMSNormMask(torch.nn.Module):
 
         Returns: NCHW
         """
+        input_dtype = x.dtype
+        x_fp32 = x.to(torch.float32)
+        mask_fp32 = mask.to(torch.float32)
+        mask_sum_hw_fp32 = mask_sum_hw.to(torch.float32)
+
         if self.cgroup_size is not None and self.cgroup_size > 0:
-            # Group-wise spatial RMS: normalize within each group of channels across group_channels x H x W
-            N, C, H, W = x.shape
-            x_grouped = x.view(N, self.num_groups, self.cgroup_size, H, W)
-            mask_grouped = mask.view(N, 1, 1, H, W)
-            # mean of x^2 over group channels and masked spatial positions
+            N, C, H, W = x_fp32.shape
+            x_grouped = x_fp32.view(N, self.num_groups, self.cgroup_size, H, W)
+            mask_grouped = mask_fp32.view(N, 1, 1, H, W)
             mean_sq = torch.sum(
                 x_grouped * x_grouped * mask_grouped,
                 dim=(2, 3, 4),
-                keepdim=True) / (self.cgroup_size * mask_sum_hw.unsqueeze(2) + self.eps)
+                keepdim=True) / (self.cgroup_size * mask_sum_hw_fp32.unsqueeze(2) + self.eps)
             rms = torch.sqrt(mean_sq + self.eps)
-            out = x_grouped / rms
-            out = out.view(N, C, H, W)
+            out = (x_grouped / rms).view(N, C, H, W)
         else:
-            # RMS across C,H,W for masked positions only, one scalar per sample
-            # mean of x^2 over C and masked spatial positions
-            mean_sq = torch.sum(x * x * mask, dim=(1, 2, 3), keepdim=True) / (self.c_in * mask_sum_hw + self.eps)
+            mean_sq = torch.sum(
+                x_fp32 * x_fp32 * mask_fp32,
+                dim=(1, 2, 3),
+                keepdim=True) / (self.c_in * mask_sum_hw_fp32 + self.eps)
             rms = torch.sqrt(mean_sq + self.eps)
-            out = x / rms
-        return (out * self.gamma.view(1, -1, 1, 1) + self.beta.view(1, -1, 1, 1)) * mask
+            out = x_fp32 / rms
+
+        out = (out * self.gamma.to(torch.float32).view(1, -1, 1, 1) +
+               self.beta.to(torch.float32).view(1, -1, 1, 1)) * mask_fp32
+        return out.to(input_dtype)
 
 def compute_learnable_rope_cos_sin(s_x, s_y, freqs):
     """Compute cos/sin rotation tables from spatial positions and learnable 2D frequencies.
@@ -1716,17 +1726,21 @@ class TransformerAttentionBlock(nn.Module):
         self.out_proj = torch.nn.Linear(self.num_heads * self.v_head_dim, channels, bias=False)
 
         if self.use_head_split:
+            # If an external specification is provided, use it; otherwise, use the existing number of heads.
+            muon_splits = kwargs.get("muon_head_splits", None)
+            q_out_splits = muon_splits if muon_splits is not None else self.num_heads
+            kv_splits = muon_splits if muon_splits is not None else self.num_kv_heads
             # --- Adding metadata for Muon Split ---
             # For q_proj, k_proj, and v_proj, the output dimension (dim=0) is divided by the number of heads.
-            self.q_proj.weight._muon_num_splits = self.num_heads
+            self.q_proj.weight._muon_num_splits = q_out_splits
             self.q_proj.weight._muon_split_dim = 0
-            self.k_proj.weight._muon_num_splits = self.num_kv_heads
+            self.k_proj.weight._muon_num_splits = kv_splits
             self.k_proj.weight._muon_split_dim = 0
-            self.v_proj.weight._muon_num_splits = self.num_kv_heads
+            self.v_proj.weight._muon_num_splits = kv_splits
             self.v_proj.weight._muon_split_dim = 0
             # The `out_proj` can also have its input dimension (dim=1) partitioned, given that
             # it projects the outputs from each head independently.
-            self.out_proj.weight._muon_num_splits = self.num_heads
+            self.out_proj.weight._muon_num_splits = q_out_splits
             self.out_proj.weight._muon_split_dim = 1
 
         # Run the Q, K, V projections as a single GEMM over the concatenated weights.
@@ -1744,8 +1758,10 @@ class TransformerAttentionBlock(nn.Module):
 
         # See FUSED_ROPE_BACKWARD. The remaining conditions are checked per forward.
         fused_rope_backward = kwargs.get("fused_rope_backward", True)
+        use_flex_attention = kwargs.get("use_flex_attention", False) # add
         self.fused_rope_backward = (
             fused_rope_backward
+            and not use_flex_attention
             and self.fused_qkv_proj
             and self.num_kv_heads == self.num_heads
             and self.q_head_dim % 2 == 0 and (self.q_head_dim & (self.q_head_dim - 1)) == 0
@@ -1798,7 +1814,6 @@ class TransformerAttentionBlock(nn.Module):
         self.fused_swiglu_kernel = False
         fused_swiglu_kernel = kwargs.get("fused_swiglu_kernel", True)
         if fused_swiglu_kernel and self.use_swiglu and not self.use_depthwise_conv:
-            from sayuri.fused_swiglu import is_supported_shape
             # The kernel hardcodes SiLU gating.
             assert isinstance(self.ffn_act, torch.nn.SiLU)
             self.fused_swiglu_kernel = is_supported_shape(channels, self.ffn_dim)
@@ -1944,8 +1959,7 @@ class TransformerAttentionBlock(nn.Module):
         if self.fused_qkv_proj:
             qkv_weight = torch.cat([self.q_proj.weight, self.k_proj.weight, self.v_proj.weight], dim=0)
             qkv = torch.nn.functional.linear(x_norm, qkv_weight)
-            if use_fused_rope:
-                from sayuri.fused_rope import learnable_rope_qkv
+            if use_fused_rope and learnable_rope_qkv is not None:
                 q, k, v = learnable_rope_qkv(
                     qkv, self.rope_freqs, self.pos_len, self.num_heads, self.q_head_dim, self.v_head_dim,
                 )  # q, k rotated and v, each (B, H, S, head dim)
@@ -2119,8 +2133,7 @@ class TransformerAttentionBlock(nn.Module):
                 and torch.get_autocast_dtype("cuda") in (torch.float16, torch.bfloat16)
             ):
                 fused_kernel_dtype = torch.get_autocast_dtype("cuda")
-            if fused_kernel_dtype is not None:
-                from sayuri.fused_swiglu import fused_swiglu
+            if fused_kernel_dtype is not None and fused_swiglu is not None:
                 x1 = fused_swiglu(
                     xn.to(fused_kernel_dtype),
                     self.ffn_linear1.weight.to(fused_kernel_dtype),
@@ -2141,8 +2154,9 @@ class TransformerAttentionBlock(nn.Module):
 
         x1 = self.dropout1(x1)
         if self.use_depthwise_conv:
-            # Reshape to NCHW for depthwise conv, apply mask, reshape back
+            # Reshape to NCHW for depthwise conv, apply mask BEFORE and AFTER conv
             x1_spatial = x1.permute(0, 2, 1).view(batch_size, self.ffn_dim, height, width)
+            x1_spatial = x1_spatial * mask  # Zero out the garbage values ​​outside the board before performing the convolution.
             x1_spatial = self.ffn_dwconv(x1_spatial) * mask
             x1 = x1_spatial.view(batch_size, self.ffn_dim, -1).permute(0, 2, 1)
         x1 = self.ffn_linear2(x1)
@@ -2150,6 +2164,7 @@ class TransformerAttentionBlock(nn.Module):
         x1 = ffn_in + x1
 
         result = x1.permute(0, 2, 1).view(batch_size, channels, height, width)
+        result = result * mask  # Keep the area outside the block output always at 0.
 
         return result
 
@@ -2286,6 +2301,7 @@ class Network(nn.Module):
         self.use_flex_attention = cfg.use_flex_attention
         self.opt_name = cfg.optimizer
         self.use_head_split = cfg.use_head_split
+        self.muon_head_splits = cfg.muon_head_splits
 
         num_transformer_blocks = self.construct_layers()
 
@@ -2459,6 +2475,8 @@ class Network(nn.Module):
                 blockargs["fused_swiglu_kernel"] = self.fused_swiglu_kernel  # default:True
                 blockargs["fused_rope_backward"] = self.fused_rope_backward  # default:True
                 blockargs["use_head_split"] = self.use_head_split
+                blockargs["muon_head_splits"] = self.muon_head_splits
+                blockargs["use_flex_attention"] = self.use_flex_attention  # add
                 if component == "TransformerBlock":
                     block = TransformerAttentionBlock
                 else:
@@ -2503,6 +2521,10 @@ class Network(nn.Module):
                 blockargs["use_swiglu"] = value
             elif key == "TransformerFFNDepthwiseConv":
                 blockargs["transformer_ffn_depthwise_conv"] = value
+            elif key == "UseHeadSplitMuon":  # <-- Added
+                blockargs["use_head_split"] = value
+            elif key == "MuonHeadSplits":  # <-- Added
+                blockargs["muon_head_splits"] = value
             else:
                 raise Exception("Invalid block setting.")
         return block, channels, blockargs
@@ -2624,6 +2646,9 @@ class Network(nn.Module):
         target = kwargs.get("target", None)
         use_symm = kwargs.get("use_symm", False)
         loss_weight_dict = kwargs.get("loss_weight_dict", None)
+        # [Revision 1] Accept `symm (int)` as an external input. Use Python's built-in `random` only when it is not specified.
+        symm = kwargs.get("symm", None)
+
         if self.reductions > 0:
             reduction_planes = torch.cat(
                 (
@@ -2643,12 +2668,19 @@ class Network(nn.Module):
         else:
             reduction_planes = planes
 
-        symm = int(np.random.choice(8, 1)[0])
+        #symm = int(np.random.choice(8, 1)[0])
+        if use_symm and symm is None:
+            import random
+            symm = random.randrange(8)
+
+        # Obtain the mask from the planes prior to conversion.
+        mask = planes[:, (self.input_channels-1):self.input_channels , :, :].contiguous()
         if use_symm:
             reduction_planes = torch_symmetry(symm, reduction_planes, invert=False)
+            # Apply the same symmetry transformations used for `reduction_planes` to `mask` as well.
+            mask = torch_symmetry(symm, mask, invert=False)
 
         # mask buffers
-        mask = planes[:, (self.input_channels-1):self.input_channels , :, :].contiguous()
         mask_sum_hw = torch.sum(mask, dim=(1,2,3))
         mask_sum_hw_sqrt = torch.sqrt(mask_sum_hw)
         mask_buffers = (mask, mask_sum_hw, mask_sum_hw_sqrt)
@@ -2759,7 +2791,8 @@ class Network(nn.Module):
 
             wdl, all_q_vals, all_scores, all_errors = torch.split(output_val, [3, 5, 5, 2], dim=1)
             all_q_vals = torch.tanh(all_q_vals)
-            all_errors = SoftPlusWithGradientFloorFunction.apply(all_errors, 0.05, True)
+            # [Refactor 2] Replace custom `autograd.Function` with a functional implementation
+            all_errors = softplus_with_gradient_floor(all_errors, 0.05, True)
 
             short_term_q_error, short_term_score_error = torch.split(all_errors, [1, 1], dim=1)
             all_scores = 20 * all_scores
@@ -2819,12 +2852,10 @@ class Network(nn.Module):
             return soft_prob
 
         def cross_entropy(pred, target, weight=1.):
-            # Support NaN input for safety
-            if torch.isnan(target).any():
-                target = torch.nan_to_num(target, nan=0.0)
-            loss_sum = F.cross_entropy(pred.float(), target.float(), reduction="none")
-            # dim=0 removed to account for non-tensors
-            return torch.mean(weight * loss_sum) # , dim=0)
+            # [Revision 3] Remove the graph break triggered by `if torch.isnan(target).any()` and allow fusion to proceed unconditionally.
+            target_clean = torch.nan_to_num(target, nan=0.0)
+            loss_sum = F.cross_entropy(pred.float(), target_clean.float(), reduction="none")
+            return torch.mean(weight * loss_sum)
 
         def huber_loss(x, y, delta, weight=1.):
             absdiff = torch.abs(x - y)
