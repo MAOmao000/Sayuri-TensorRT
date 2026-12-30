@@ -29,10 +29,6 @@ function main_loop()
         echo "The training setting file does not exist. Exit!"
         exit 1
     fi
-    #if ! [ -f $CONFIG_FILE ]; then
-    #    echo "The engine config file does not exist. Exit!"
-    #    exit 1
-    #fi
     # Define three self-play configuration files in an array.
     CONFIG_LIST=(
         "configs/selfplay-config-balance.txt"
@@ -60,14 +56,13 @@ function main_loop()
 
         NULL_KILL_FILE="null"
 
-        # Run 1,000 self-play games sequentially for each of the three configuration files (for a total of 3,000 games).
+        # Run each self-play game in succession for each of the three configuration files.
         for cfg in "${CONFIG_LIST[@]}"; do
             echo "=== Running self-play with $cfg ==="
             bash selfplay-worker.sh -c "$cfg" -k $NULL_KILL_FILE $GPU_FLAG --no-loop
         done
 
-        # Perform training and gating once data from 3,000 games has been accumulated.
-        #bash selfplay-worker.sh -c $CONFIG_FILE -k $NULL_KILL_FILE $GPU_FLAG --no-loop
+        # Perform training and gating using accumulated data.
         bash training-worker.sh -s $SETTING_FILE -k $NULL_KILL_FILE -w $WORKSPACE $GPU_FLAG --no-loop
         bash gate-worker.sh -k $NULL_KILL_FILE -w $WORKSPACE --no-loop
     done
