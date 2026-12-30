@@ -17,6 +17,12 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <filesystem>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "NvOnnxParser.h"
 
@@ -184,7 +190,7 @@ bool TrtForwardPipe::TrtEngine::Build(bool dump_gpu_info,
     }
 
 #ifdef OLDER_TENSORRT
-    if (handles_.fp16) {
+    if (handles_.fp16 && weights_->file_type == "weights") {
         config->setFlag(nvinfer1::BuilderFlag::kFP16);
     }
 #endif
@@ -254,18 +260,52 @@ bool TrtForwardPipe::TrtEngine::Build(bool dump_gpu_info,
 
     const auto dev_prop = cuda::GetDeviceProp();
     if (dev_prop.major >= 8) {
-        config->setTacticSources(
-            1U << static_cast<uint32_t>(nvinfer1::TacticSource::kJIT_CONVOLUTIONS));
-        config->setBuilderOptimizationLevel(2);
+        config->setBuilderOptimizationLevel(3);
     }
     config->setProfileStream(cudaStreamPerThread);
     // config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kWORKSPACE, 1U << 31);
     // Leave workspace at TensorRT's device-dependent default (the GPU's total memory). This is a
     // tactic-selection cap, not a preallocation; fixed caps can reject all tactics for larger profiles.
 
+    const std::string timing_cache_file = "trt_selfplay_timing.cache";
+    std::string timing_cache_data;
+    ReadFileBinary(timing_cache_file, timing_cache_data); // If there is no file, it remains empty.
+    auto timing_cache = trt::InferPtr<nvinfer1::ITimingCache>(
+        config->createTimingCache(timing_cache_data.data(), timing_cache_data.size()));
+    if (timing_cache) {
+        config->setTimingCache(*timing_cache, false);
+    }
+
     if (!CreatePlan(network, config, builder, max_batch_, logger)) {
         return false;
     }
+
+    // Save updated timing cache atomically.
+    if (timing_cache && GetOption<std::string>("mode") == "selfplay") {
+        auto serialized_cache = std::unique_ptr<nvinfer1::IHostMemory>(timing_cache->serialize());
+        if (serialized_cache && serialized_cache->size() > 0) {
+            const std::string cache_path = "trt_selfplay_timing.cache";
+#ifdef _WIN32  
+            const int pid = _getpid();
+#else  
+            const int pid = getpid();
+#endif  
+            const std::string tmp_path =
+                Format("%s.tmp.%d.%d", cache_path.c_str(), pid, handles_.gpu_id);
+            const std::string cache_str(static_cast<const char*>(serialized_cache->data()),
+                                        serialized_cache->size());
+            if (WriteFileBinary(tmp_path, cache_str)) {
+                std::error_code ec;
+                std::filesystem::rename(tmp_path, cache_path, ec);
+                if (ec) {
+                    std::filesystem::remove(tmp_path, ec);
+                    LOGGING << Format("Warning: failed to update timing cache atomically: %s\n",
+                                      ec.message().c_str());
+                }
+            }
+        }
+    }
+
     FreeCudaWeights();
 
     TRT_ASSERT(context_->execution_context_->setOptimizationProfileAsync(0, cudaStreamPerThread));
@@ -460,9 +500,6 @@ void TrtForwardPipe::TrtEngine::SetComputationMode(cuda::CudaHandles* handles) {
 
     if (!handles->fp16) {
         handles->has_tensor_cores = false;
-    }
-    if (weights_->file_type == "onnx") {
-        handles->fp16 = false;
     }
 }
 
@@ -893,7 +930,9 @@ void TrtForwardPipe::TrtEngine::BuildPolicyHead(
     output_prob->setName("output_prob");
     output_prob->setAllowedFormats(1U << static_cast<int>(nvinfer1::TensorFormat::kLINEAR));
 #ifdef OLDER_TENSORRT
-    output_prob->setType(nvinfer1::DataType::kFLOAT);
+    if (handles_.fp16 && weights_->file_type == "weights") {
+         output_prob->setType(nvinfer1::DataType::kFLOAT);
+    }
 #endif
 
     auto pass_layer = BuildConvLayer(network,
@@ -908,7 +947,9 @@ void TrtForwardPipe::TrtEngine::BuildPolicyHead(
     output_prob_pass->setName("output_prob_pass");
     output_prob_pass->setAllowedFormats(1U << static_cast<int>(nvinfer1::TensorFormat::kLINEAR));
 #ifdef OLDER_TENSORRT
-    output_prob_pass->setType(nvinfer1::DataType::kFLOAT);
+    if (handles_.fp16 && weights_->file_type == "weights") {
+        output_prob_pass->setType(nvinfer1::DataType::kFLOAT);
+    }
 #endif
 }
 
@@ -936,7 +977,9 @@ void TrtForwardPipe::TrtEngine::BuildValueHead(trt::InferPtr<nvinfer1::INetworkD
     output_ownership->setName("output_ownership");
     output_ownership->setAllowedFormats(1U << static_cast<int>(nvinfer1::TensorFormat::kLINEAR));
 #ifdef OLDER_TENSORRT
-    output_ownership->setType(nvinfer1::DataType::kFLOAT);
+    if (handles_.fp16 && weights_->file_type == "weights") {
+        output_ownership->setType(nvinfer1::DataType::kFLOAT);
+    }
 #endif
 
     auto value_pool_layer = BuildGPoolLayer(network, value_act_layer->getOutput(0), true);
@@ -961,7 +1004,9 @@ void TrtForwardPipe::TrtEngine::BuildValueHead(trt::InferPtr<nvinfer1::INetworkD
     output_val->setName("output_val");
     output_val->setAllowedFormats(1U << static_cast<int>(nvinfer1::TensorFormat::kLINEAR));
 #ifdef OLDER_TENSORRT
-    output_val->setType(nvinfer1::DataType::kFLOAT);
+    if (handles_.fp16 && weights_->file_type == "weights") {
+        output_val->setType(nvinfer1::DataType::kFLOAT);
+    }
 #endif
 }
 
