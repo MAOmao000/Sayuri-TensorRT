@@ -25,6 +25,7 @@ import torch.distributed as dist
 import numpy as np
 import random, time, math, os, glob, io, gzip, sys
 import argparse
+import multiprocessing as mp
 
 from config import Config
 from network import Network
@@ -41,6 +42,19 @@ def stderr_write(val):
 def stdout_write(val):
     sys.stdout.write(val)
     sys.stdout.flush()
+
+def set_random_seed(seed):
+    if seed is None or seed < 0:
+        return
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    # If strict reproducibility is required—for instance, for a research paper—enable the following
+    # (note that this will result in a slight decrease in speed).
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 def zeropower_via_newtonschulz5(G, steps: int):
     """
@@ -1240,7 +1254,7 @@ class StreamParser:
 
         # compute policy surprise sample probability
         surprise_freq = (1.0 - self.policy_surprise_factor) + \
-                              self.policy_surprise_factor * (data.kld/self.running_kld_mean)
+                              self.policy_surprise_factor * (data.kld/max(self.running_kld_mean, 1e-6))
         sample_prob = surprise_freq * (1.0 / self.down_sample_rate)
 
         if self.num_samples_per_proc < self.virtual_buffsize:
@@ -1389,6 +1403,7 @@ class BatchGenerator:
 class TrainingPipe():
     def __init__(self, cfg):
         self.cfg = cfg
+        set_random_seed(self.cfg.seed) # [Addition] Fix the seed before weight initialization
 
         # The mini-batch size, update the network per batch size
         self.batchsize =  cfg.batchsize
@@ -1535,7 +1550,7 @@ class TrainingPipe():
                 use_aurora=True if self.opt_name == "Aurora" else False,
                 aurora_pp_iterations=2,  # Number of preconditioning-polar iterations for aurora
                 aurora_pp_beta=0.5,      # Damping parameter for aurora diagonal preconditioner
-                ns_steps=5,              # Number of Newton-Schulz iterations for muon/aurora
+                ns_steps=self.cfg.muon_ns_steps, # Number of Newton-Schulz iterations for muon/aurora
                 use_polar_express=True,  # polar factor projection
                 use_batched_muon_ns=self.cfg.use_batched_muon_ns,
                 use_foreach_aux_adam=self.cfg.use_foreach_aux_adam,
@@ -1735,6 +1750,10 @@ class TrainingPipe():
         self.current_steps = self._status_dict.fancy_get(StatusDict.STEPS_KEY)
         self.module.update_parameters(self.current_steps)
 
+        # Update effective seed deterministically with current_steps to prevent duplicate shuffling across restarts
+        self.effective_seed = (self.cfg.seed + self.current_steps) if (self.cfg.seed is not None and self.cfg.seed >= 0) else self.cfg.seed
+        set_random_seed(self.effective_seed)
+
         self.swa_count = self._status_dict.fancy_get(StatusDict.SWA_COUNT_KEY)
 
         self.param_init_rms = self._status_dict.fancy_get(StatusDict.PARAM_INIT_RMS_KEY)
@@ -1866,6 +1885,7 @@ class TrainingPipe():
                         tuple(inputs),      # inputs of the model
                         onnx_model_name,    # filename of the ONNX model
                         export_params=True, # When ``f`` is specified: If false, parameters (weights) will not be exported
+                        opset_version=18,
                         input_names=input_names,       # Rename inputs for the ONNX model
                         output_names=output_names,     # Rename outputs for the ONNX model
                         dynamic_axes=dynamic_axes,     # Deprecated: Prefer specifying dynamic_shapes when dynamo=True
@@ -1883,12 +1903,58 @@ class TrainingPipe():
                     block.fused_qkv_proj = fqp
                     block.fused_gate_proj = fgp
                     block.fused_swiglu_kernel = fsk
-            # Add metadata to the ONNX model
+            # Add metadata (and convert internal ops to FP16 for TensorRT 10/11)
             try:
                 import onnx
-                from onnx import helper
                 onnx_model = onnx.load(onnx_model_name)
-                # Add metadata_props
+
+                if self.cfg.use_fp16:
+                    from onnxconverter_common import float16
+                    #from onnx import helper
+                    # Inputs and outputs (InputFeature, output_*) are kept in FP32,
+                    # while internal weights and computations are converted to FP16.
+                    # Recognized as Strongly Typed FP16 in both TensorRT 10 and 11
+                    # Extract all node names belonging to CustomRMSNorm and RMSNormMask.
+                    norm_keywords = (
+                        "attn_norm", "ffn_norm", "q_norm", "k_norm",
+                        "tab_norm", "final_block", "rmsnorm"
+                    )
+                    if self.cfg.use_dynamo:
+                        norm_node_block_list = []
+                        for node in onnx_model.graph.node:
+                            # When dynamo=True, the hierarchical name is included in the output name
+                            # and metadata_props instead of node.name
+                            meta_str = " ".join(
+                                f"{m.key}:{m.value}" for m in getattr(node, "metadata_props", [])
+                            )
+                            # Also add node.input to search
+                            # (to pick up weight name residual_tower.2.attn_norm.weight)
+                            search_target = f"{node.name} {' '.join(node.input)} {' '.join(node.output)} {meta_str}".lower()
+                            if any(kw in search_target for kw in norm_keywords):
+                                if node.name:
+                                    norm_node_block_list.append(node.name)
+                    else:
+                        norm_node_block_list = [
+                            node.name for node in onnx_model.graph.node
+                            if node.name and any(kw in node.name.lower() for kw in norm_keywords)
+                        ]
+
+                    onnx_model = float16.convert_float_to_float16(
+                        onnx_model,
+                        keep_io_types=True,
+                        op_block_list=[
+                            "Softmax", "LogSoftmax", "ReduceMean", "Pow", "Sqrt", "Div"
+                        ],
+                        node_block_list=norm_node_block_list
+                        # op_block_list=["ReduceSum", "LayerNormalization"]
+                        #    "Softmax", "LogSoftmax",
+                        #    "LayerNormalization", "BatchNormalization",
+                        #    "ReduceMean", "ReduceSum", "ReduceMax",
+                        #    "Pow", "Sqrt", "Div", "Exp", "Sigmoid", "Tanh"
+                        #]
+                    )
+
+                # Add metadata_props (Apply this after FP16 conversion to prevent the loss of metadata.)
                 cpu_swa_net = self.swa_net.to("cpu")
                 meta = cpu_swa_net.get_meta_data()
                 # Clear existing metadata if any to avoid duplicates
@@ -1902,10 +1968,10 @@ class TrainingPipe():
                 onnx.save(onnx_model, onnx_model_name)
                 if self.use_gpu:
                     self.swa_net = self.swa_net.to(self.device)
-            except ImportError:
-                raise AssertionError(f"onnx package not installed, skipping metadata addition.")
+            except ImportError as e:
+                raise AssertionError(f"Required package not installed (onnx / onnxconverter-common): {e}")
             except Exception as e:
-                raise AssertionError(f"Failed to add metadata: {e}")
+                raise AssertionError(f"Failed to convert/add metadata to ONNX: {e}")
             return
         weights_name = os.path.join(
             self.weights_path, "{}.bin.txt".format(status))
@@ -1958,7 +2024,8 @@ class TrainingPipe():
             num_workers = self.num_workers,
             buffer_size = self.train_buffer_size,
             batch_size = self.macrobatchsize,
-            flag = self.train_flag
+            flag = self.train_flag,
+            seed = self.effective_seed # Use step-offset seed
         )
         # Try to get the first batch, be sure that the loader is ready.
         batch = next(self.train_lazy_loader)
@@ -1973,7 +2040,8 @@ class TrainingPipe():
                 num_workers = max(1, round(0.25 * self.num_workers)),
                 buffer_size = self.validation_buffer_size,
                 batch_size = self.macrobatchsize,
-                flag = self.validation_flag
+                flag = self.validation_flag,
+                seed = self.effective_seed # [Change] Use step-offset seed
             )
             # Try to get the first batch, be sure that the loader is ready.
             batch = next(self.validation_lazy_loader)
@@ -2087,6 +2155,8 @@ class TrainingPipe():
 
         with torch.no_grad():
             for _ in range(total_steps):
+                symm = random.randrange(8) # Generated within a loop
+
                 planes, target = self._gather_data_from_loader(False)
                 if self.cfg.use_compile:
                     planes = planes.to(self.device)
@@ -2098,6 +2168,7 @@ class TrainingPipe():
                         planes,
                         target=target_to, # get=target,
                         use_symm=True,
+                        symm=symm, # addition
                         loss_weight_dict=self._loss_weight_dict
                     )
                 else:
@@ -2136,6 +2207,8 @@ class TrainingPipe():
 
                 # forward and backward for loss
                 with torch.amp.autocast("cuda", enabled=self.use_amp, dtype=self.amp_type):
+                    symm = random.randrange(8) # Generated within a loop
+
                     if self.cfg.use_compile:
                         planes = planes.to(self.device)
                         target_to = ()
@@ -2146,6 +2219,7 @@ class TrainingPipe():
                             planes,
                             target=target_to,
                             use_symm=True,
+                            symm=symm, # addition
                             loss_weight_dict=self._loss_weight_dict
                         )
                     else:
@@ -2257,8 +2331,15 @@ class TrainingPipe():
 
                     # update SWA model
                     if self.current_steps % self.swa_steps == 0:
-                        self.swa_count = min(self.swa_count+1, self.swa_max_count)
-                        self.swa_net.accumulate_swa(self.module, self.swa_count)
+                        if self.current_steps <= self.warmup_steps:
+                            # During warm-up, SWA is not accumulated and is overwritten with the latest model
+                            # (preventing initial weight from being mixed in)
+                            self.swa_net.accumulate_swa(self.module, 0)
+                            self.swa_count = 0
+                        else:
+                            # Overwrite the first point with swa_count=0 and accumulate the moving average from then on
+                            self.swa_net.accumulate_swa(self.module, self.swa_count)
+                            self.swa_count = min(self.swa_count + 1, self.swa_max_count)
 
                     # update learning rate
                     curr_lr = self._get_lr_schedule(self.current_steps)
@@ -2301,6 +2382,8 @@ def train_process(args):
     # overwrite some values
     if not args.workspace is None:
         cfg.store_path = args.workspace
+    if not args.seed is None: # [Addition] Prioritize command-line arguments
+        cfg.seed = args.seed
 
     pipe = TrainingPipe(cfg)
     pipe.fit_and_store()
@@ -2311,6 +2394,8 @@ if __name__ == "__main__":
                         help="The setting json file name.", type=str)
     parser.add_argument("-w", "--workspace", metavar="<string>",
                         help="Overwrite the store path.", type=str)
+    parser.add_argument("-s", "--seed", metavar="<int>",
+                        help="Random seed for reproducibility.", type=int, default=None) # [Addition]
     args = parser.parse_args()
 
     if args.json == None:
