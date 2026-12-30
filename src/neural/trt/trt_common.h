@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <cstring>
 
 #include "NvInfer.h"
 #include "utils/format.h"
@@ -27,7 +28,11 @@ public:
         if (severity > reportable_severity_) {
             return;
         }
-
+        if (severity == Severity::kWARNING && msg != nullptr &&
+            (std::strstr(msg, "Running layernorm after self-attention with FP16") != nullptr ||
+             std::strstr(msg, "Detected layernorm nodes in FP16") != nullptr)) {
+            return;
+        }
         switch (severity) {
             case Severity::kINTERNAL_ERROR:
                 LOGGING << "[F] " << msg << std::endl;
