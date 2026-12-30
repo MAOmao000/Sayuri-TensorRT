@@ -54,7 +54,7 @@ void TimeControl::TimeLeft(const int color, const int time, const int stones) {
     if (time <= 0 && stones <= 0) {
         // From pachi: some GTP things send 0 0 at the end of main time
         byotime_left_[color] = byo_time_;
-        byotime_left_[color] = byo_stones_;
+        byotime_left_[color] = periods_left_[color];
         stones_left_[color] = byo_periods_;
     } else if (stones <= 0) {
         maintime_left_[color] = 100 * time; // second to centisecond
