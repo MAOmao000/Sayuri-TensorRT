@@ -50,7 +50,7 @@ const std::vector<std::string> kSanketsuGirl = {
 };
 
 constexpr bool kDevVersion = false;
-constexpr size_t kVersionMajor = 11;
+constexpr size_t kVersionMajor = 12;
 constexpr size_t kVersionMinor = 0;
 constexpr size_t kVersionPatch = 0;
 
