@@ -50,12 +50,14 @@ def main():
 
     # Style settings for each file (first = main, latest experiment; second = past experiment used for comparison)
     policy_styles = [
-        {"color": "#1f77b4", "linestyle": "-",  "linewidth": 2.0}, # Blue, solid line (Exp 8)
-        {"color": "#6baed6", "linestyle": "--", "linewidth": 1.6}, # Light blue, dashed line (Exp 7)
+        {"color": "#1f77b4", "linestyle": "-",  "linewidth": 2.0}, # Blue, solid line
+        {"color": "#6baed6", "linestyle": "--", "linewidth": 1.6}, # Light blue, dashed line
+        {"color": "#9467bd", "linestyle": ":",  "linewidth": 1.8}, # Perple, doted line
     ]
     wdl_styles = [
-        {"color": "#d62728", "linestyle": "-",  "linewidth": 2.0}, # Red, solid line (Exp 8)
-        {"color": "#ff9896", "linestyle": "--", "linewidth": 1.6}, # Salmon – dashed line (Exp 7)
+        {"color": "#d62728", "linestyle": "-",  "linewidth": 2.0}, # Red, solid line
+        {"color": "#ff9896", "linestyle": "--", "linewidth": 1.6}, # Salmon – dashed line
+        {"color": "#e377c2", "linestyle": ":",  "linewidth": 1.8}, # Pink – doted line
     ]
 
     lines_for_legend = []
