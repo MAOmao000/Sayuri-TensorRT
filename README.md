@@ -6,7 +6,7 @@
 
 # Evaluation of Transformer Block Placement
 
-This repository documents a controlled single-GPU comparative evaluation of training efficiency and playing strength (9x9 Go, Chinese rules, Komi 7.0) when placing identical Transformer blocks at different positions and ratios within the network trunk, built on top of the open-source Go AI engine **[Sayuri](https://github.com)**.
+This repository documents a controlled single-GPU comparative evaluation of training efficiency and playing strength (9x9 Go, Chinese rules, Komi 7.0) when placing identical Transformer blocks at different positions and ratios within the network trunk, built on top of the open-source Go AI engine **[Sayuri](https://github.com/CGLemon/Sayuri.git)**.
 
 > **📌 Engine Versions & Changelog:**
 > * **Sayuri-TensorRT version used in prior experiments (`v1` archive):** `v11.0.0`
@@ -30,8 +30,9 @@ This repository documents a controlled single-GPU comparative evaluation of trai
 ## 🧭 Quick Navigation
 
 * **[1. Common Experimental Setup & Model Specs](#1-common-experimental-setup--model-specs)** — Unified network and training hyperparameters across all models
-* **[2. Evaluated Topologies & Training Results (`TTTT` / `RRTRRT` / `RRRRTT`)](#2-evaluated-topologies--training-results-tttt--rrtrrt--rrrrtt)** — Trunk placement specs and `300K`-step losses
+* **[2. Evaluated Topologies & Training Results (`TTTT` / `RRTRRT` / `RRRRTT`)](#2-evaluated-topologies--training-results-tttt--rrtrrt--rrrrtt)** — Trunk placement specs, training curves, and `300K`-step losses
 * **[3. Benchmark Match Results (200-Game Evaluation)](#3-benchmark-match-results-200-game-evaluation)** — Head-to-head results vs. `SAI` and upstream `Sayuri` under identical MCTS flags
+* **[Key Findings & Takeaways](#key-findings--takeaways)** — Analysis of Policy/WDL loss trade-offs and playing strength
 * **[4. Requirements, Build & Quick Start](#4-requirements-build--quick-start)** — Compilation, Sabaki setup, and inference flags
 * **[Parameter Reference (`bash/CONFIG.md`)](./bash/CONFIG.md)** — Complete documentation for `selfplay-setting.json` & `selfplay-config.txt`
 * **[Legacy Research Archive (`ARCHIVE_V1.md`)](./ARCHIVE_V1.md)** — Full history of `v11.0.0` experiments
@@ -66,11 +67,20 @@ To isolate the impact of **block placement**, all evaluated models share identic
 
 | Topology | Trunk Stack (`Stack`) | 300K Runtime | `all loss` | `prob loss` | `wdl loss` | `ownership` | `scores` |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`TTTT`** | `T - T - T - T` (4 layers) | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
+| **`TTTT`** | `T - T - T - T` (4 layers) | ~56 hours | `3.6957` | `1.5081` | `0.4104` | `0.6652` | `0.0583` |
 | **`RRTRRT`** | `R - R - T - R - R - T` (6 layers) | ~53 hours | `3.6917` | `1.4261` | `0.4754` | `0.6695` | `0.0610` |
 | **`RRRRTT`** | `R - R - R - R - T - T` (6 layers) | ~53 hours | `3.6893` | `1.4372` | `0.4700` | `0.6592` | `0.0644` |
 
 *(Note: `R` = `ResidualBlock` (128ch), `T` = `TransformerBlock` (128ch / 4h × 32d). All loss values are recorded at `300,000` training steps.)*
+
+### Training Curves (`Policy Loss` & `WDL Loss`)
+
+<div align="center">
+  <img src="./evaluation_results/model1/policy_wdl_overlay.png" alt="Policy & WDL Loss Comparison" width="768"/>
+</div>
+
+* **Policy (`prob`) Loss:** While `TTTT` drops slightly faster before `75K` steps, both residual-hybrid topologies (`RRTRRT` and `RRRRTT`) overtake it past `~100K` steps and continue steadily decreasing down to `~1.43` at `300K` steps (vs. `~1.51` for `TTTT`).
+* **WDL Loss:** Conversely, `TTTT` maintains a substantially lower WDL loss (`~0.41` vs. `~0.47–0.48` for the hybrid models) throughout training, reflecting stronger value-head fitting on self-play targets.
 
 ---
 
@@ -79,24 +89,36 @@ To isolate the impact of **block placement**, all evaluated models share identic
 All `300K SWA` models are evaluated over `200` games (Chinese rules, Komi 7.0, `1,200` playouts/move) against each opponent using the following **unified inference arguments**:
 
 ```text
---use-optimistic-policy --cpuct-init 0.7 --lcb-reduction 0.0 --score-utility-factor 0.15 --fpu-reduction 0.2
+--use-optimistic-policy --cpuct-init 1.1 --lcb-reduction 0.3 --score-utility-factor 0.02 --fpu-reduction 0.2
 ```
 
 ### vs. `SAI b8c160` (200 Games @ 1,200 playouts)
 
 | Model | Black (`W/D/L`) | White (`W/D/L`) | Total (`W/D/L`) | **Point Win Rate** | **Est. Elo (95% CI)** | Non-Loss (`W+D`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`TTTT`** | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
-| **`RRTRRT`** | `51 / 15 / 33` | `40 / 22 / 39` | **`91 / 37 / 72`** | **`54.75%`** | **`+33.1 (±43.6)`** | **`64.0%`** |
-| **`RRRRTT`** | `45 / 12 / 38` | `35 / 27 / 43` | **`80 / 39 / 81`** | **`49.75%`** | **`-1.7 (±43.4)`** | **`59.5%`** |
+| **`TTTT`** | `36 / 11 / 52` | `28 / 15 / 58` | **`64 / 26 / 110`** | **`38.50%`** | **`-81.4 (±46.0)`** | **`45.0%`** |
+| **`RRTRRT`** | `47 / 17 / 45` | `32 / 27 / 32` | **`79 / 44 / 77`** | **`50.50%`** | **`+3.5 (±42.5)`** | **`61.5%`** |
+| **`RRRRTT`** | `45 / 20 / 34` | `29 / 33 / 39` | **`74 / 53 / 73`** | **`50.25%`** | **`+1.7 (±41.3)`** | **`63.5%`** |
 
 ### vs. Upstream `Sayuri b12xc384nbt` (200 Games @ 1,200 playouts)
 
 | Model | Black (`W/D/L`) | White (`W/D/L`) | Total (`W/D/L`) | **Point Win Rate** | **Est. Elo (95% CI)** | Non-Loss (`W+D`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`TTTT`** | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
-| **`RRTRRT`** | `10 / 22 / 68` | `10 / 20 / 70` | **`20 / 42 / 138`** | **`20.50%`** | **`-235.4 (±46.4)`** | **`31.0%`** |
-| **`RRRRTT`** | `11 / 19 / 62` | `11 / 27 / 70` | **`22 / 46 / 132`** | **`22.50%`** | **`-214.8 (±45.6)`** | **`34.0%`** |
+| **`TTTT`** | `8 / 15 / 83` | `9 / 13 / 72` | **`17 / 28 / 155`** | **`15.50%`** | **`-294.6 (±56.9)`** | **`22.5%`** |
+| **`RRTRRT`** | `14 / 18 / 52` | `11 / 22 / 83` | **`25 / 40 / 135`** | **`22.50%`** | **`-214.8 (±47.5)`** | **`32.5%`** |
+| **`RRRRTT`** | `7 / 32 / 56` | `12 / 20 / 73` | **`19 / 52 / 129`** | **`22.50%`** | **`-214.8 (±45.7)`** | **`35.5%`** |
+
+---
+
+### 💡 Key Findings & Takeaways
+
+1. **Policy Loss Strongly Tracks Playing Strength:**
+   Despite achieving nearly identical total loss (`all loss ≈ 3.69`), actual playing strength aligns closely with **`prob loss`** rather than `wdl loss`. Both hybrid topologies (`RRTRRT` and `RRRRTT`) reach `~1.43` policy loss and outperform the pure-Transformer `TTTT` (`1.5081`) by **~80–85 Elo** across both `SAI` and upstream `Sayuri` benchmarks, reaching parity (`~50.3–50.5%` point win rate) with `SAI b8c160` at `1,200` playouts.
+2. **Value-Policy Trade-Off in Pure Transformer (`TTTT`) vs. Residual Hybrids:**
+   * **`TTTT` (4-layer pure Transformer):** Excels at global board evaluation (`wdl loss: 0.4104`, `scores loss: 0.0583`), likely because every layer applies global self-attention. However, without early convolutional inductive bias, its local move-prior precision (`prob loss`) plateaus earlier, limiting MCTS search efficiency and costing ~3 hours of extra training runtime (~56h vs. ~53h).
+   * **`RRTRRT` & `RRRRTT` (4 Residual + 2 Transformer):** Early residual blocks efficiently extract local tactical/shape features before global attention layers aggregate board-wide context. This yields substantially sharper policy priors (`1.4261` / `1.4372`) at the cost of a higher `wdl loss` (`~0.47`).
+3. **Interleaved (`RRTRRT`) vs. Back-Loaded (`RRRRTT`) Placement:**
+   At `1,200` playouts, interleaved (`RRTRRT`) and back-loaded (`RRRRTT`) Transformer placements perform virtually identically in Elo (`+3.5` vs. `+1.7` vs. `SAI`; both `-214.8` vs. `Sayuri`), with `RRTRRT` showing a slight edge in `prob loss` (`1.4261` vs. `1.4372`) and `RRRRTT` achieving slightly lower `wdl`/`ownership` loss.
 
 ---
 
@@ -127,7 +149,7 @@ touch kill.txt  # Graceful stop signal file monitored by the training loop
 2. Prepare a trained `*-swa.onnx` weight file.
 3. In Sabaki, open `Engines` → `Manage Engines...` → `Add`, set `Path` to `sayuri.exe`, and set `Arguments`:
    ```text
-   -t 8 -b 4 -w <path-to-model-swa.onnx> --use-optimistic-policy --scoring-rule area -p 1200 --reuse-tree --cpuct-init 0.7 --lcb-reduction 0.0 --score-utility-factor 0.15 --fpu-reduction 0.2
+   -t 8 -b 4 -w <path-to-model-swa.onnx> --use-optimistic-policy --scoring-rule area -p 1200 --reuse-tree --cpuct-init 1.1 --lcb-reduction 0.3 --score-utility-factor 0.02 --fpu-reduction 0.2
    ```
 4. Start a `Board Size 9 × 9`, `Komi 7.0` game. (The first move takes ~10–30s while TensorRT builds and caches the execution plan.)
 
@@ -139,6 +161,7 @@ Special thanks to the authors of **Sayuri**, **Muon**, **SAI**, and **KataGo** f
 
 > **Note on AI Tools:** Google AI was utilized as a research and engineering assistant during this project for debugging, experimental log analysis, and drafting documentation. All experimental designs, implementations, and benchmark evaluations were verified by the author.
 
-* **Upstream Repository:** [https://github.com/CGLemon/Sayuri.git](https://github.com/CGLemon/Sayuri.git)
+* **Upstream Repository:** [Sayuri](https://github.com/CGLemon/Sayuri.git)
 * **Build & Loop Guides:** [`./docs/COMPILE.md`](./docs/COMPILE.md) | [`./docs/ANALYZE.md`](./docs/ANALYZE.md) | [`./bash/README.md`](./bash/README.md)
 * **License:** Released under GPLv3 (consistent with upstream Sayuri; see [`LICENSE`](./LICENSE)).
+
