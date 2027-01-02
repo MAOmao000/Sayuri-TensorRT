@@ -3,6 +3,12 @@ faulthandler.enable()
 import logging
 # Set the log level of the onnx_ir._convenience module to ERROR or higher and hide WARNINGs
 logging.getLogger("onnx_ir._convenience").setLevel(logging.ERROR)
+import warnings
+warnings.filterwarnings(
+    "ignore",
+    message=r"`isinstance\(treespec, LeafSpec\)` is deprecated",
+    category=FutureWarning,
+)
 import os
 from dataclasses import dataclass
 from itertools import repeat
@@ -273,7 +279,7 @@ def adam_update(grad, buf1, buf2, step, betas, eps):
 # 384 x 384), and letting inductor autotune the batched matmul against its Triton templates roughly
 # halves the optimizer step on RTX PRO 6000 Blackwell. The autotuning adds some seconds of compile
 # time per distinct stacked shape. Set KATAGO_MUON_NS_COMPILE_MODE=default to skip the autotuning.
-# logging.getLogger("torch._inductor").setLevel(logging.ERROR)
+logging.getLogger("torch._inductor").setLevel(logging.ERROR)
 zeropower_via_newtonschulz5_compiled = torch.compile(zeropower_via_newtonschulz5)
 zeropower_via_polar_express_compiled = torch.compile(zeropower_via_polar_express)
 # Aurora's row preconditioning reduces over the last dim only and its iteration count is fixed, so it
@@ -1510,7 +1516,7 @@ class TrainingPipe():
                 self.net.attn_logit_penalty_cap = self.attn_logit_penalty_cap
                 self.net.attn_logit_penalty_batch_frac = self.attn_logit_penalty_batch_frac
             self.module = self.net # linking
-            # logging.getLogger("torch._inductor").setLevel(logging.ERROR)
+            logging.getLogger("torch._inductor").setLevel(logging.ERROR)
             self.net = torch.compile(self.net)
             self.swa_net = self.swa_net.to(self.device)
         else:
@@ -1909,6 +1915,7 @@ class TrainingPipe():
                 onnx_model = onnx.load(onnx_model_name)
 
                 if self.cfg.use_fp16:
+                    import warnings
                     from onnxconverter_common import float16
                     #from onnx import helper
                     # Inputs and outputs (InputFeature, output_*) are kept in FP32,
@@ -1939,20 +1946,26 @@ class TrainingPipe():
                             if node.name and any(kw in node.name.lower() for kw in norm_keywords)
                         ]
 
-                    onnx_model = float16.convert_float_to_float16(
-                        onnx_model,
-                        keep_io_types=True,
-                        op_block_list=[
-                            "Softmax", "LogSoftmax", "ReduceMean", "Pow", "Sqrt", "Div"
-                        ],
-                        node_block_list=norm_node_block_list
-                        # op_block_list=["ReduceSum", "LayerNormalization"]
-                        #    "Softmax", "LogSoftmax",
-                        #    "LayerNormalization", "BatchNormalization",
-                        #    "ReduceMean", "ReduceSum", "ReduceMax",
-                        #    "Pow", "Sqrt", "Div", "Exp", "Sigmoid", "Tanh"
-                        #]
-                    )
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings(
+                            "ignore",
+                            message="the float32 number .* will be truncated to .*",
+                            category=UserWarning,
+                        )
+                        onnx_model = float16.convert_float_to_float16(
+                            onnx_model,
+                            keep_io_types=True,
+                            op_block_list=[
+                                "Softmax", "LogSoftmax", "ReduceMean", "Pow", "Sqrt", "Div"
+                            ],
+                            node_block_list=norm_node_block_list
+                            # op_block_list=["ReduceSum", "LayerNormalization"]
+                            #    "Softmax", "LogSoftmax",
+                            #    "LayerNormalization", "BatchNormalization",
+                            #    "ReduceMean", "ReduceSum", "ReduceMax",
+                            #    "Pow", "Sqrt", "Div", "Exp", "Sigmoid", "Tanh"
+                            #]
+                        )
 
                 # Add metadata_props (Apply this after FP16 conversion to prevent the loss of metadata.)
                 cpu_swa_net = self.swa_net.to("cpu")

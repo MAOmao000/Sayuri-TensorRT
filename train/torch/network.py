@@ -2697,7 +2697,7 @@ class Network(nn.Module):
             block_shared_data[TAB_KQ] = TABKeyQueryData(keys=tab_keys, queries=tab_queries)
         if self.use_flex_attention and not torch.onnx.is_in_onnx_export():
             block_shared_data[FLEX_BLOCK_MASK] = build_flex_attention_block_mask(mask)
-        if self.attn_logit_penalty_cap is not None:
+        if self.attn_logit_penalty_cap is not None and not torch.onnx.is_in_onnx_export():
             pen_batch_items = max(1, int(math.ceil(mask.shape[0] * self.attn_logit_penalty_batch_frac)))
             block_shared_data[ATTN_LOGIT_UB] = {"num_batch_items": pen_batch_items, "ubs": []}
 
@@ -2713,7 +2713,7 @@ class Network(nn.Module):
             else:
                 x = block(x, mask_buffers)
 
-        if self.attn_logit_penalty_cap is not None:
+        if self.attn_logit_penalty_cap is not None and not torch.onnx.is_in_onnx_export():
             ub_list = block_shared_data[ATTN_LOGIT_UB]["ubs"]
             assert len(ub_list) > 0, "attn_logit_penalty_cap set but model has no attention layers"
             ubs = torch.stack(ub_list)  # (num_attn_layers, B', H)
